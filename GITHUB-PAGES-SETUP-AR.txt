@@ -1,0 +1,24 @@
+RTG GEAR X — إصلاح النشر على GitHub Pages
+
+سبب الصفحة البيضاء
+ملف index.html الموجود في المستودع يشير إلى src/main.tsx مباشرة. GitHub Pages لا يبني React أو TypeScript من تلقاء نفسه، لذلك يجب نشر نسخة Vite المبنية.
+
+الحزمة تحتوي على
+- مجلد src كامل للموقع.
+- ملف .github/workflows/deploy.yml لبناء الموقع ونشره تلقائياً.
+- dist مبني مسبقاً كنسخة احتياطية.
+- ملف firebase-applet-config.json غير موجود في الحزمة لأنه غير مستخدم في كود هذا الموقع.
+
+طريقة تحديث المستودع 1212
+1) فك ضغط RTG-GEAR-X-GitHub-Pages-Ready.zip.
+2) انسخ محتويات المجلد إلى المستودع المحلي 1212 عبر GitHub Desktop، مع إضافة المجلدات src و .github كاملة.
+3) ارفع التغييرات إلى الفرع main.
+4) في GitHub افتح Settings ثم Pages، واجعل Source = GitHub Actions.
+5) افتح Actions وانتظر انتهاء Deploy to GitHub Pages بنجاح.
+6) افتح https://mahmed2005.github.io/1212/ ثم حدّث الصفحة تحديثاً كاملاً.
+
+تنبيه مفتاح Google API
+لا ترفع مفتاح Gemini Developer API إلى مستودع عام. افحص صفحة Google Cloud > APIs & Services > Credentials لمعرفة نوع المفتاح والقيود. مفاتيح Firebase الخاصة بالواجهة قد تكون عامة بطبيعتها إذا كانت مخصصة لخدمات Firebase ومقيدة بواجهات Firebase فقط. إذا كان المفتاح خاصاً بـ Gemini أو يسمح بـ Generative Language API، أوقفه وأنشئ مفتاحاً جديداً محفوظاً كسر في الخادم. راجع مستندات Firebase وGoogle Cloud قبل تغيير مفتاح الإنتاج.
+
+مهم
+لا ترفع index.html وحده ولا تفتح ملف index.html من تبويب ملفات GitHub. استخدم رابط Pages بعد نجاح النشر.
