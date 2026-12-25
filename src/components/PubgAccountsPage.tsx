@@ -28,6 +28,7 @@ export const PubgAccountsPage: React.FC = () => {
     pubgAccounts, 
     setSelectedAccountForBuy, 
     setIsSellAccountOpen,
+    setPreviewVideoUrl,
     settings,
   } = useStore();
   const [detailsAccount, setDetailsAccount] = useState<PubgAccount | null>(null);
@@ -134,6 +135,7 @@ export const PubgAccountsPage: React.FC = () => {
                     title={acc.title}
                     badge={isSold ? 'تم البيع' : (acc.badge || 'حساب موثق')}
                     level={acc.level || (acc.accountLevel ? `LVL ${acc.accountLevel}` : undefined)}
+                    onExpand={setPreviewVideoUrl}
                   />
 
                   {/* Lower Section: Organized Gaming Specs & Pricing */}

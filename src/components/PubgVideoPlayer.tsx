@@ -13,6 +13,8 @@ import {
   Film
 } from 'lucide-react';
 import { soundEngine } from '../utils/soundEngine';
+import { getEmbeddableVideoUrl, resolveEmbeddableVideoUrl } from '../utils/videoEmbeds';
+export { getEmbeddableVideoUrl } from '../utils/videoEmbeds';
 
 interface PubgVideoPlayerProps {
   videoUrl?: string;
@@ -25,105 +27,6 @@ interface PubgVideoPlayerProps {
   className?: string;
 }
 
-export const getEmbeddableVideoUrl = (rawUrl?: string): {
-  type: 'drive' | 'youtube' | 'direct' | 'none';
-  embedUrl: string;
-  directDownloadUrl?: string;
-  rawUrl: string;
-  fileId?: string;
-} => {
-  if (!rawUrl || typeof rawUrl !== 'string' || !rawUrl.trim()) {
-    return { type: 'none', embedUrl: '', rawUrl: '' };
-  }
-
-  const url = rawUrl.trim();
-
-  // 1. Google Drive Links
-  if (url.includes('drive.google.com') || url.includes('docs.google.com')) {
-    let fileId = '';
-    const fileIdMatch = url.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
-    if (fileIdMatch && fileIdMatch[1]) {
-      fileId = fileIdMatch[1];
-    } else {
-      const idParamMatch = url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
-      if (idParamMatch && idParamMatch[1]) {
-        fileId = idParamMatch[1];
-      }
-    }
-
-    if (fileId) {
-      return {
-        type: 'drive',
-        fileId,
-        embedUrl: `https://drive.google.com/file/d/${fileId}/preview`,
-        directDownloadUrl: `https://drive.google.com/uc?export=download&id=${fileId}`,
-        rawUrl: url
-      };
-    }
-
-    if (url.includes('/view')) {
-      return {
-        type: 'drive',
-        embedUrl: url.replace(/\/view(\?.*)?$/, '/preview'),
-        rawUrl: url
-      };
-    }
-
-    return {
-      type: 'drive',
-      embedUrl: url,
-      rawUrl: url
-    };
-  }
-
-  // 2. YouTube Links
-  if (url.includes('youtube.com') || url.includes('youtu.be')) {
-    const shortMatch = url.match(/youtu\.be\/([a-zA-Z0-9_-]+)/);
-    if (shortMatch && shortMatch[1]) {
-      return {
-        type: 'youtube',
-        embedUrl: `https://www.youtube-nocookie.com/embed/${shortMatch[1]}?autoplay=1&rel=0&modestbranding=1&playsinline=1`,
-        rawUrl: url
-      };
-    }
-    const shortsMatch = url.match(/\/shorts\/([a-zA-Z0-9_-]+)/);
-    if (shortsMatch && shortsMatch[1]) {
-      return {
-        type: 'youtube',
-        embedUrl: `https://www.youtube-nocookie.com/embed/${shortsMatch[1]}?autoplay=1&rel=0&modestbranding=1&playsinline=1`,
-        rawUrl: url
-      };
-    }
-    const watchMatch = url.match(/[?&]v=([a-zA-Z0-9_-]+)/);
-    if (watchMatch && watchMatch[1]) {
-      return {
-        type: 'youtube',
-        embedUrl: `https://www.youtube-nocookie.com/embed/${watchMatch[1]}?autoplay=1&rel=0&modestbranding=1&playsinline=1`,
-        rawUrl: url
-      };
-    }
-    if (url.includes('/embed/')) {
-      return {
-        type: 'youtube',
-        embedUrl: url,
-        rawUrl: url
-      };
-    }
-  }
-
-  // If not starting with valid web protocols
-  if (!url.startsWith('http://') && !url.startsWith('https://') && !url.startsWith('data:') && !url.startsWith('blob:')) {
-    return { type: 'none', embedUrl: '', rawUrl: '' };
-  }
-
-  // 3. Direct Video URLs
-  return {
-    type: 'direct',
-    embedUrl: url,
-    rawUrl: url
-  };
-};
-
 export const PubgVideoPlayer: React.FC<PubgVideoPlayerProps> = ({
   videoUrl,
   thumbnailUrl,
@@ -134,7 +37,11 @@ export const PubgVideoPlayer: React.FC<PubgVideoPlayerProps> = ({
   autoPlay = false,
   className = '',
 }) => {
-  const videoInfo = getEmbeddableVideoUrl(videoUrl);
+  const normalizedVideoUrl = videoUrl?.trim() || '';
+  const [resolvedVideo, setResolvedVideo] = useState(() => getEmbeddableVideoUrl(normalizedVideoUrl));
+  const videoInfo = resolvedVideo.rawUrl === normalizedVideoUrl
+    ? resolvedVideo
+    : getEmbeddableVideoUrl(normalizedVideoUrl);
   const hasVideo = videoInfo.type !== 'none';
 
   const defaultThumbnail = thumbnailUrl || 'https://images.unsplash.com/photo-1542751371-adc38448a05e?auto=format&fit=crop&w=800&q=80';
@@ -152,9 +59,22 @@ export const PubgVideoPlayer: React.FC<PubgVideoPlayerProps> = ({
   const controlsTimeoutRef = useRef<number | null>(null);
 
   const isDirectVideo = videoInfo.type === 'direct';
+  const isIframeVideo = videoInfo.type === 'drive' || videoInfo.type === 'youtube' || videoInfo.type === 'tiktok';
   const sourceVideoUrl = videoInfo.fileId
-    ? `https://drive.google.com/file/d/${videoInfo.fileId}/view`
+    ? 'https://drive.google.com/file/d/' + videoInfo.fileId + '/view'
     : videoInfo.rawUrl;
+
+  useEffect(() => {
+    let active = true;
+    const parsed = getEmbeddableVideoUrl(normalizedVideoUrl);
+    setResolvedVideo(parsed);
+    if (parsed.type === 'tiktok-link') {
+      resolveEmbeddableVideoUrl(normalizedVideoUrl).then((resolved) => {
+        if (active) setResolvedVideo(resolved);
+      });
+    }
+    return () => { active = false; };
+  }, [normalizedVideoUrl]);
 
   // Toggle Play / Pause or Open Modal
   const togglePlay = (e?: React.MouseEvent) => {
@@ -334,13 +254,13 @@ export const PubgVideoPlayer: React.FC<PubgVideoPlayerProps> = ({
               onClick={togglePlay}
               className="w-full h-full object-contain cursor-pointer"
             />
-          ) : (
+          ) : isIframeVideo ? (
             /* B: IFRAME EMBED (GOOGLE DRIVE / YOUTUBE) */
             isPlaying ? (
               <iframe
                 src={videoInfo.embedUrl}
                 title={title}
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen; web-share"
                 allowFullScreen
                 className="w-full h-full border-0"
               />
@@ -359,6 +279,11 @@ export const PubgVideoPlayer: React.FC<PubgVideoPlayerProps> = ({
                 <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-black/40" />
               </div>
             )
+          ) : (
+            <div className="w-full h-full flex flex-col items-center justify-center gap-3 p-5 text-center text-slate-300">
+              <Film className="w-9 h-9 text-red-400" />
+              <span className="text-xs font-bold">جاري تجهيز رابط فيديو TikTok أو تعذر تضمينه</span>
+            </div>
           )}
 
           {/* 3. Center Play Button (Shown when paused or for iframes before play) */}

@@ -293,7 +293,15 @@ export class AppsScriptService {
     similarCategoryGroups?: SimilarCategoryGroup[];
   }> {
     const inputUrl = normalizeAppsScriptUrl(webAppUrl);
-    const isAdmin = Boolean(getAdminToken());
+    const adminToken = getAdminToken();
+    const isAdmin = Boolean(adminToken);
+    const gasSessionToken = adminToken?.startsWith('gas_session_') ? adminToken.slice('gas_session_'.length) : '';
+    const buildStoreDataUrl = (baseUrl: string) => {
+      const url = new URL(baseUrl);
+      url.searchParams.set('action', 'get_all');
+      if (gasSessionToken) url.searchParams.set('sessionToken', gasSessionToken);
+      return url.toString();
+    };
 
     // Public storefronts must use the deployed web app. /dev is editor-only and can return stale code.
     const urlsToTry: string[] = [inputUrl];
@@ -303,7 +311,7 @@ export class AppsScriptService {
     for (const testUrl of urlsToTry) {
       // 1. Try server-side proxy FIRST (passes admin Bearer token so orders & secret apply when logged in)
       try {
-        const fullUrl = testUrl.includes('?') ? `${testUrl}&action=get_all` : `${testUrl}?action=get_all`;
+        const fullUrl = buildStoreDataUrl(testUrl);
         const proxyRes = await fetch(`/api/apps-script-proxy?url=${encodeURIComponent(fullUrl)}`, {
           headers: isAdmin ? getAdminAuthHeaders() : undefined,
         });
@@ -339,7 +347,7 @@ export class AppsScriptService {
 
       // 2. Try standard GET fetch
       try {
-        const fullUrl = testUrl.includes('?') ? `${testUrl}&action=get_all` : `${testUrl}?action=get_all`;
+        const fullUrl = buildStoreDataUrl(testUrl);
         const res = await fetch(fullUrl, {
           method: 'GET',
           headers: { Accept: 'application/json' },
@@ -377,7 +385,7 @@ export class AppsScriptService {
 
       // 3. Try JSONP fallback
       try {
-        const result = await this.loadViaJsonp(testUrl);
+        const result = await this.loadViaJsonp(testUrl, 20000, 'get_all', gasSessionToken ? { sessionToken: gasSessionToken } : {});
         const data = result.data || result;
 
         if (result.status === 'success' || data.products || data.pubgAccounts || data.ucPackages) {

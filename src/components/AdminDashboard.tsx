@@ -986,7 +986,7 @@ export const AdminDashboard: React.FC = () => {
   const handleCopyCode = () => {
     navigator.clipboard.writeText(GOOGLE_APPS_SCRIPT_TEMPLATE);
     setIsCopied(true);
-    showToast('success', 'تم نسخ كود Apps Script الكامل إلى الحافظة بنجاح!');
+    showToast('success', 'تم النسخ. بعد اللصق والحفظ شغّل authorizeDriveAccess مرة واحدة ووافق على صلاحيات Google.');
     setTimeout(() => setIsCopied(false), 3000);
   };
 
@@ -1788,6 +1788,12 @@ export const AdminDashboard: React.FC = () => {
                             </span>
                           )}
                         </div>
+
+                        {acc.notes?.trim() && (
+                          <div className="rounded-xl bg-amber-500/10 border border-amber-500/20 px-3 py-2 text-xs text-amber-100 whitespace-pre-wrap">
+                            <span className="font-bold text-amber-300">ملاحظات البائع: </span>{acc.notes}
+                          </div>
+                        )}
 
                         {/* Verification info: Seller Phone & Transfer Phone */}
                         <div className="flex flex-wrap items-center gap-3 pt-1 text-xs">
@@ -3135,12 +3141,13 @@ export const AdminDashboard: React.FC = () => {
               <div className="bg-[#151824] border border-white/10 rounded-2xl p-5 space-y-3">
                 <h3 className="text-xs font-bold text-white flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  <span>طريقة الحصول على الرابط في 3 خطوات سريعة:</span>
+                  <span>طريقة الربط وتفعيل رفع الفيديو:</span>
                 </h3>
                 <ol className="text-xs text-slate-300 space-y-2 list-decimal list-inside leading-relaxed">
                   <li>افتح جدول Google Sheet واضغط من القائمة العلوية على (<strong>الإضافات / Extensions</strong>) ثم (<strong>Apps Script</strong>).</li>
-                  <li>امسح أي كود موجود والصق الكود الموجود أدناه، ثم اضغط حفظ (Save).</li>
-                  <li>اضغط على الزر الأزرق (<strong>Deploy / نشر</strong>) ثم (<strong>New deployment / نشر جديد</strong>)، واختر نوع <strong>Web app</strong>، واجعل <strong>Who has access: Anyone (أي شخص)</strong>، ثم انسخ الرابط وضعه في الخانة بالأعلى.</li>
+                  <li>امسح الكود القديم والصق الكود الموجود أدناه، ثم اضغط حفظ (Save).</li>
+                  <li>من قائمة الدوال اختر <code dir="ltr" className="font-mono text-white">authorizeDriveAccess</code> واضغط تشغيل (Run)، ثم وافق على نافذة صلاحيات Google Drive.</li>
+                  <li>من <strong>Deploy / نشر</strong> حدّث النشر الحالي إلى إصدار جديد حتى يبقى الرابط نفسه، أو أنشئ نشر Web app جديداً إذا لم يكن عندك رابط سابق. اجعل الوصول <strong>Anyone (أي شخص)</strong>، ثم استخدم الرابط في الخانة بالأعلى.</li>
                 </ol>
               </div>
 

@@ -1449,6 +1449,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     message += `💰 *سعر البيع:* ${data.salePrice} د.ل\n`;
     message += `📱 *هاتف البائع:* ${data.sellerPhone || data.phone || ''}\n`;
     message += `💸 *رقم التحويل:* ${data.transferPhone}\n`;
+    if (data.notes?.trim()) {
+      message += `📝 *ملاحظات صاحب الحساب:* ${data.notes.trim()}\n`;
+    }
     if (newSubmission.videoUrl) {
       message += `🎥 *فيديو الحساب:* ${newSubmission.videoUrl}\n`;
     }

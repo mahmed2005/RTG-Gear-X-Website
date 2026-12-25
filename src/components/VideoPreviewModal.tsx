@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useStore } from '../context/StoreContext';
-import { getEmbeddableVideoUrl } from './PubgVideoPlayer';
+import { getEmbeddableVideoUrl, resolveEmbeddableVideoUrl } from '../utils/videoEmbeds';
 import { soundEngine } from '../utils/soundEngine';
 import { 
   X, 
@@ -24,9 +24,25 @@ export const VideoPreviewModal: React.FC = () => {
     setSelectedAccountForBuy 
   } = useStore();
 
+  const normalizedPreviewUrl = previewVideoUrl?.trim() || '';
+  const [resolvedVideo, setResolvedVideo] = useState(() => getEmbeddableVideoUrl(normalizedPreviewUrl));
+  useEffect(() => {
+    let active = true;
+    const parsed = getEmbeddableVideoUrl(normalizedPreviewUrl);
+    setResolvedVideo(parsed);
+    if (parsed.type === 'tiktok-link') {
+      resolveEmbeddableVideoUrl(normalizedPreviewUrl).then((resolved) => {
+        if (active) setResolvedVideo(resolved);
+      });
+    }
+    return () => { active = false; };
+  }, [normalizedPreviewUrl]);
+
   if (!previewVideoUrl) return null;
 
-  const videoInfo = getEmbeddableVideoUrl(previewVideoUrl);
+  const videoInfo = resolvedVideo.rawUrl === normalizedPreviewUrl
+    ? resolvedVideo
+    : getEmbeddableVideoUrl(normalizedPreviewUrl);
   const { type, embedUrl, rawUrl } = videoInfo;
 
   // Find associated PUBG account if exists
@@ -88,7 +104,7 @@ export const VideoPreviewModal: React.FC = () => {
 
         {/* Video Player Container */}
         <div className="relative rounded-2xl overflow-hidden bg-black border border-white/15 aspect-video w-full flex items-center justify-center shadow-2xl">
-          {type === 'drive' || type === 'youtube' ? (
+          {type === 'drive' || type === 'youtube' || type === 'tiktok' ? (
             <iframe
               src={embedUrl}
               title="استعراض حساب ببجي"
@@ -104,6 +120,11 @@ export const VideoPreviewModal: React.FC = () => {
               autoPlay
               className="w-full h-full object-contain"
             />
+          ) : type === 'tiktok-link' ? (
+            <div className="text-center p-6 space-y-3 text-slate-200">
+              <Film className="w-12 h-12 text-red-400 mx-auto animate-pulse" />
+              <p className="text-sm font-bold">جاري تجهيز مشغّل TikTok…</p>
+            </div>
           ) : (
             <div className="text-center p-6 space-y-3">
               <AlertCircle className="w-12 h-12 text-red-500 mx-auto" />

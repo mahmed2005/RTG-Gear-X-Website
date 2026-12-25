@@ -52,6 +52,7 @@ export interface PubgAccount {
   features: string[];
   image: string;
   videoUrl?: string;
+  notes?: string;
   isAvailable: boolean;
   viewsCount?: number;
   approved?: boolean; // هل تم وضع 'نعم' في الشيت للعرض بالموقع
@@ -117,6 +118,7 @@ export interface PubgSellSubmission {
   transferPhone?: string; // 13. رقم الهاتف الذي تم التحويل منه رسوم العرض
   storeReceivePhone?: string; // 14. رقم الهاتف المتاح بالموقع لتحويل 5 دينار إليه
   videoUrl?: string; // 15. فيديو لا يتجاوز 40 ثانية للحساب
+  notes?: string; // ملاحظات اختيارية للإدارة
   siteRating?: string; // 16. تقييمك للموقع
   displayOnSite: 'نعم' | 'لا' | 'كلا'; // 17. هل يتم عرض هذا الحساب على الموقع (نعم/لا/كلا)
   

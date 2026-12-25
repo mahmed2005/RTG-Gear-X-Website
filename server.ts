@@ -593,10 +593,15 @@ async function startServer() {
   // =========================================================================
   app.get('/api/store', (_req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+    const publicPubgAccounts = db.pubgAccounts.map((account) => {
+      const publicAccount = { ...account };
+      delete publicAccount.notes;
+      return publicAccount;
+    });
     res.json({
       status: 'success',
       products: db.products,
-      pubgAccounts: db.pubgAccounts,
+      pubgAccounts: publicPubgAccounts,
       ucPackages: db.ucPackages,
       deliveryRates: db.deliveryRates,
       categories: db.categories,

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { PubgSellSubmission } from '../types';
 import { DEFAULT_PUBG_FORM_LABELS } from '../data/initialData';
+import { getEmbeddableVideoUrl } from '../utils/videoEmbeds';
 
 export const SellAccountModal: React.FC = () => {
   const { isSellAccountOpen, setIsSellAccountOpen, submitSellAccount, settings } = useStore();
@@ -37,6 +38,7 @@ export const SellAccountModal: React.FC = () => {
   const [salePrice, setSalePrice] = useState(''); // 11
   const [sellerPhone, setSellerPhone] = useState(''); // 12
   const [transferPhone, setTransferPhone] = useState(''); // 13
+  const [accountNotes, setAccountNotes] = useState('');
   const storeReceivePhone = settings.transferFeePhone || '0943981577'; // 14
   const [siteRating, setSiteRating] = useState('5'); // 16
   const [isAgreed, setIsAgreed] = useState(false); // 17
@@ -118,6 +120,7 @@ export const SellAccountModal: React.FC = () => {
     setApartmentLevel(''); setGoldCount(''); setUpgradableWeapons(''); setMaxedWeapons('');
     setCarsCount(''); setHashtagsCount(''); setLinkedServices(''); setSalePrice('');
     setSellerPhone(''); setTransferPhone(''); setSiteRating('5'); setIsAgreed(false);
+    setAccountNotes('');
     setFallbackVideoUrl(''); setVideoFile(null); setIsComplete(false); setUploadProgress(0);
     if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
     setVideoPreviewUrl('');
@@ -138,6 +141,11 @@ export const SellAccountModal: React.FC = () => {
 
     if (!videoFile && !fallbackVideoUrl.trim()) {
       setFormError('أرفق فيديو لا يتجاوز دقيقة و100 ميجابايت، أو ضع رابط فيديو صالحاً.');
+      return;
+    }
+
+    if (!videoFile && getEmbeddableVideoUrl(fallbackVideoUrl).type === 'none') {
+      setFormError('رابط الفيديو غير صالح. استخدم رابط TikTok أو YouTube أو Google Drive أو رابط فيديو مباشر.');
       return;
     }
 
@@ -171,6 +179,7 @@ export const SellAccountModal: React.FC = () => {
         transferPhone: transferPhone.trim(),
         storeReceivePhone: storeReceivePhone,
         videoUrl: fallbackVideoUrl.trim(),
+        notes: accountNotes.trim(),
         siteRating: siteRating,
         displayOnSite: 'لا', // Default to 'لا' in sheet until admin verifies 5 LYD and clicks approve
       };
@@ -548,16 +557,32 @@ export const SellAccountModal: React.FC = () => {
             {/* Fallback URL for an externally hosted video */}
             <div className="pt-2 border-t border-white/5">
               <label className="block text-[11px] text-slate-400 mb-1">
-                أو يمكنك وضع رابط مباشر للفيديو:
+                أو ضع رابط الفيديو من TikTok أو YouTube أو Google Drive:
               </label>
               <input
                 type="url"
                 value={fallbackVideoUrl}
                 onChange={(e) => setFallbackVideoUrl(e.target.value)}
-                placeholder="https://drive.google.com/file/d/..."
+                placeholder="https://www.tiktok.com/@.../video/..."
                 className="w-full bg-black/30 border border-white/10 rounded-xl p-2.5 text-xs text-white outline-none text-right font-mono"
               />
             </div>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-[#171a26] border border-white/10">
+            <label htmlFor="pubg-account-notes" className="block text-xs font-bold text-slate-200 mb-2">
+              ملاحظات إضافية عن الحساب <span className="text-slate-500 font-normal">(اختياري، للإدارة فقط)</span>
+            </label>
+            <textarea
+              id="pubg-account-notes"
+              value={accountNotes}
+              onChange={(e) => setAccountNotes(e.target.value.slice(0, 600))}
+              maxLength={600}
+              rows={3}
+              placeholder="اكتب أي تفاصيل تساعد الإدارة في مراجعة الحساب أو طريقة تسليمه."
+              className="w-full resize-y bg-black/30 border border-white/10 focus:border-red-500 rounded-xl p-3 text-xs sm:text-sm text-white outline-none text-right"
+            />
+            <p className="text-[10px] text-slate-500 mt-1">{accountNotes.length}/600 حرف</p>
           </div>
 
           {/* Section 7: Site Rating (Field 17) */}
@@ -633,6 +658,7 @@ export const SellAccountModal: React.FC = () => {
                 <p><span className="text-slate-500">السعر:</span> {salePrice} د.ل</p>
                 <p><span className="text-slate-500">هاتف البائع / رقم التحويل:</span> {sellerPhone} / {transferPhone}</p>
                 <p><span className="text-slate-500">الفيديو:</span> {videoFile ? `${videoFile.name} (${(videoFile.size / (1024 * 1024)).toFixed(1)} MB)` : 'رابط فيديو'}</p>
+                {accountNotes.trim() && <p className="whitespace-pre-wrap"><span className="text-slate-500">ملاحظات الحساب:</span> {accountNotes.trim()}</p>}
               </div>
               <p className="text-xs text-amber-200 leading-6 mt-4">سيُرسل الطلب بعد موافقتك، وسيبقى مخفياً حتى مراجعة الإدارة. حوّل 5 د.ل إلى {storeReceivePhone}.</p>
               <div className="grid grid-cols-2 gap-3 mt-5">

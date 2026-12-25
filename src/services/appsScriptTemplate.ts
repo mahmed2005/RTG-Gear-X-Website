@@ -1,4 +1,4 @@
-export const GOOGLE_APPS_SCRIPT_TEMPLATE = `/**
+export const GOOGLE_APPS_SCRIPT_TEMPLATE = String.raw`/**
  * =========================================================================
  * RTG GEAR X - BACKEND CONTROLLER FOR GOOGLE SHEETS & GOOGLE DRIVE
  * سكريبت متجر RTG Gear X المتكامل لإدارة المنتجات وحسابات PUBG وشحن الشدات وصفحات التواصل
@@ -11,8 +11,24 @@ export const GOOGLE_APPS_SCRIPT_TEMPLATE = `/**
  * 5. اضغط على الترس ⚙️ واختر: تطبيق ويب (Web app).
  * 6. اضبط "من يملك حق الوصول" (Who has access) على: أي شخص (Anyone).
  * 7. اضغط (نشر / Deploy) وانسخ رابط تطبيق الويب (Web App URL) والصقه في خانة الربط في لوحة الإدارة بالموقع.
+ * 8. شغّل الدالة authorizeDriveAccess مرة واحدة من المحرر ووافق على صلاحيات Google Drive وطلبات Google الخارجية.
  * =========================================================================
  */
+
+// شغّل هذه الدالة مرة واحدة من محرر Apps Script بحساب مالك المشروع، ثم وافق على الصلاحيات.
+function authorizeDriveAccess() {
+  DriveApp.getRootFolder().getId();
+  var response = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/about?fields=user', {
+    method: 'get',
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+    muteHttpExceptions: true
+  });
+  var statusCode = response.getResponseCode();
+  if (statusCode < 200 || statusCode >= 300) {
+    throw new Error('تعذر اعتماد صلاحيات Google Drive. راجع نافذة أذونات Google ثم شغّل الدالة مجدداً.');
+  }
+  return { status: 'success', message: 'تم اعتماد صلاحيات Drive المطلوبة.' };
+}
 
 function doGet(e) {
   try {
@@ -35,7 +51,8 @@ function doGet(e) {
 
     if (action === 'get_all' || action === 'ping') {
       var includeOrders = (e && e.parameter && (e.parameter.includeOrders === '1' || e.parameter.includeOrders === 'true')) && (hasValidAdminSession || (configuredSecret && hasValidSecret));
-      var data = getAllStoreData(ss, includeOrders);
+      var includeAdminDetails = Boolean(hasValidAdminSession || (configuredSecret && hasValidSecret));
+      var data = getAllStoreData(ss, includeOrders, includeAdminDetails);
       var responseObj = { status: 'success', data: data };
       var jsonStr = JSON.stringify(responseObj);
 
@@ -402,6 +419,7 @@ function doPost(e) {
       rowToInsert[12] = sub.sellerPhone || sub.phone || '';                        // 13. رقم الهاتف
       rowToInsert[13] = sub.transferPhone || '';                                   // 14. رقم الهاتف المحول منه 5 دينار
       rowToInsert[pColsSubmit.video] = videoFinalUrl;                              // فيديو الحساب حسب عنوان العمود
+      if (pColsSubmit.notes >= 0) rowToInsert[pColsSubmit.notes] = String(sub.notes || '').slice(0, 600);
       rowToInsert[15] = '5';                                                       // 16. تقييم للموقع بكل صدق
       if (pColsSubmit.dispCol >= 19) {
         rowToInsert[16] = '5';                                                     // 17. تقييم للموقع (متكررة)
@@ -533,6 +551,7 @@ function doPost(e) {
         if (upAcc.goldCount !== undefined || upAcc.goldenMythicsCount !== undefined) existingRow[colsUp.goldMythics] = upAcc.goldCount || upAcc.goldenMythicsCount;
         if (upAcc.upgradableWeaponsCount !== undefined || upAcc.upgradableWeapons !== undefined) existingRow[colsUp.weapons] = upAcc.upgradableWeaponsCount || upAcc.upgradableWeapons;
         if (colsUp.maxedWeapons >= 0 && upAcc.maxedWeapons !== undefined) existingRow[colsUp.maxedWeapons] = upAcc.maxedWeapons;
+        if (colsUp.notes >= 0 && upAcc.notes !== undefined) existingRow[colsUp.notes] = String(upAcc.notes || '').slice(0, 600);
         if (upAcc.carsCount !== undefined) existingRow[colsUp.cars] = upAcc.carsCount;
         if (upAcc.hashtagsCount !== undefined) existingRow[colsUp.hashtags] = upAcc.hashtagsCount;
         if (upAcc.linkedServices !== undefined || upAcc.linkedAccounts !== undefined) existingRow[colsUp.linked] = upAcc.linkedServices || upAcc.linkedAccounts;
@@ -562,6 +581,7 @@ function doPost(e) {
         newAppendRow[12] = upAcc.sellerPhone || upAcc.phone || '';
         newAppendRow[13] = upAcc.transferPhone || '';
         newAppendRow[colsUp.video] = videoFinal;
+        if (colsUp.notes >= 0) newAppendRow[colsUp.notes] = String(upAcc.notes || '').slice(0, 600);
         newAppendRow[15] = '5';
         if (colsUp.dispCol >= 19) {
           newAppendRow[16] = '5';
@@ -1211,7 +1231,15 @@ function doPost(e) {
 
     return createJsonResponse({ status: 'error', message: 'Unknown action' });
   } catch (err) {
-    return createJsonResponse({ status: 'error', message: err.toString() });
+    var errorText = String(err && err.message ? err.message : err);
+    if ((action === 'start_pubg_video_upload' || action === 'upload_pubg_video_chunk') && /DriveApp|UrlFetchApp|permission|authorization|scope/i.test(errorText)) {
+      return createJsonResponse({
+        status: 'error',
+        code: 'DRIVE_AUTH_REQUIRED',
+        message: 'رفع الفيديو متوقف مؤقتاً لأن إدارة المتجر تحتاج اعتماد صلاحيات Google Drive. لم يُرسل طلب الحساب؛ تواصل مع الإدارة ثم أعد المحاولة.'
+      });
+    }
+    return createJsonResponse({ status: 'error', message: errorText });
   } finally {
     if (hasLock) {
       try { lock.releaseLock(); } catch (relErr) {}
@@ -1369,6 +1397,7 @@ function getPubgColumnIndices(sheetA) {
     goldMythics: 6,
     weapons: 7,
     maxedWeapons: -1,
+    notes: -1,
     cars: 8,
     hashtags: 9,
     linked: 10,
@@ -1415,6 +1444,7 @@ function getPubgColumnIndices(sheetA) {
         else cols.phone = c;
       }
       else if (h.indexOf('فيديو') > -1 || h.indexOf('video') > -1) cols.video = c;
+      else if (h.indexOf('ملاحظة') > -1 || h.indexOf('note') > -1) cols.notes = c;
 
       // كشف عمود العرض في الموقع (R1 أو العمود 18 / 19)
       if (h.indexOf('عرض') > -1 || h.indexOf('موقع') > -1 || h.indexOf('display') > -1 || h.indexOf('الموقع') > -1) {
@@ -1560,7 +1590,7 @@ function validatePromoCode(ss, inputCode, subtotal) {
 }
 
 // دالة جلب كافة بيانات المتجر وصفحات التواصل من Google Sheets (بدون أي بيانات سرية)
-function getAllStoreData(ss, includeOrders) {
+function getAllStoreData(ss, includeOrders, includeAdminDetails) {
   // 1. المنتجات
   var prodSheet = findSheet(ss, ['المنتجات', 'منتجات', 'السلع', 'باقة شدات والمنتجات', 'Products']) || ss.getSheetByName('المنتجات');
   var prodData = prodSheet ? prodSheet.getDataRange().getValues() : [];
@@ -1675,6 +1705,11 @@ function getAllStoreData(ss, includeOrders) {
             (isSold ? 'تم بيع هذا الحساب' : 'تسليم آمن ومضمون')
           ]
         };
+
+        // Keep seller notes out of public responses; return them only to authenticated admins.
+        if (includeAdminDetails && pCols.notes >= 0) {
+          accItem.notes = String(a[pCols.notes] || '').slice(0, 600);
+        }
 
         allPubgAccounts.push(accItem);
 
@@ -2020,7 +2055,8 @@ function setupSheetsIfMissing(ss) {
         'تقييم للموقع', 
         'متاح للبيع؟ (نعم/لا)',
         'هل يتم عرض هذا الحساب على الموقع؟ (نعم/لا)',
-        'الأسلحة المطورة ماكس'
+        'الأسلحة المطورة ماكس',
+        'ملاحظات البائع (للإدارة فقط)'
       ]
     },
     {
@@ -2108,6 +2144,7 @@ function setupSheetsIfMissing(ss) {
   });
 
   ensurePubgMaxedWeaponsColumn(ss);
+  ensurePubgNotesColumn(ss);
 
   // إنشاء وتجهيز ورقة "أقسام وتصنيفات المنتجات" وورقة "أمان الأدمن" عند عدم وجودهما
   ensureCategoriesSheet(ss);
@@ -2126,6 +2163,22 @@ function ensurePubgMaxedWeaponsColumn(ss) {
   if (!exists) {
     sheetA.getRange(1, lastCol + 1).setValue('الأسلحة المطورة ماكس');
     sheetA.getRange(1, lastCol + 1).setFontWeight('bold').setBackground('#1e293b').setFontColor('#ffffff');
+  }
+}
+
+function ensurePubgNotesColumn(ss) {
+  var sheetA = findSheet(ss, ['حسابات ببجي', 'حسابات ببجى', 'حسابات PUBG', 'PUBG', 'pubg']);
+  if (!sheetA) return;
+  var lastCol = Math.max(sheetA.getLastColumn(), 1);
+  var headers = sheetA.getRange(1, 1, 1, lastCol).getValues()[0];
+  var exists = headers.some(function(value) {
+    var header = String(value || '').toLowerCase();
+    return header.indexOf('ملاحظة') > -1 || header.indexOf('note') > -1;
+  });
+  if (!exists) {
+    var notesColumn = lastCol + 1;
+    sheetA.getRange(1, notesColumn).setValue('ملاحظات البائع (للإدارة فقط)');
+    sheetA.getRange(1, notesColumn).setFontWeight('bold').setBackground('#1e293b').setFontColor('#ffffff');
   }
 }
 
