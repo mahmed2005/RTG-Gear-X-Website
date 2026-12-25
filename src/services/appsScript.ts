@@ -26,6 +26,21 @@ const APPS_SCRIPT_CONFIG_KEY = 'rtg_apps_script_config_v2';
 export const DEFAULT_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyLT7CH_DtGvX63okgIsf-PqWLTgxJk9y2lwtxiv3WWhfT0PQwLB9n-647sg0d5SKSeOA/exec';
 export const DEFAULT_DEV_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyLT7CH_DtGvX63okgIsf-PqWLTgxJk9y2lwtxiv3WWhfT0PQwLB9n-647sg0d5SKSeOA/exec';
 
+function normalizeAppsScriptUrl(value?: string | null): string {
+  const input = String(value || '').trim();
+  if (!input) return DEFAULT_APPS_SCRIPT_URL;
+
+  try {
+    const url = new URL(input);
+    if (url.hostname === 'script.google.com' && /\/dev\/?$/i.test(url.pathname)) {
+      url.pathname = url.pathname.replace(/\/dev\/?$/i, '/exec');
+    }
+    return url.toString();
+  } catch {
+    return input.replace(/\/dev(?=\/?(?:[?#]|$))/i, '/exec');
+  }
+}
+
 function deriveCategoryItemsFromProducts(products: Product[], categories?: string[]): CategoryItem[] {
   const counts = new Map<string, number>();
   for (const product of products || []) {
@@ -79,12 +94,14 @@ export class AppsScriptService {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed && parsed.webAppUrl && parsed.webAppUrl.trim()) {
-          // If stored URL was the old default, upgrade to current default
-          if (parsed.webAppUrl.includes('AKfycbwxO0mCyl7uJx1EhxtWUBfR86pSRGKL')) {
-            parsed.webAppUrl = DEFAULT_APPS_SCRIPT_URL;
-            localStorage.setItem(APPS_SCRIPT_CONFIG_KEY, JSON.stringify(parsed));
+          const normalizedUrl = parsed.webAppUrl.includes('AKfycbwxO0mCyl7uJx1EhxtWUBfR86pSRGKL')
+            ? DEFAULT_APPS_SCRIPT_URL
+            : normalizeAppsScriptUrl(parsed.webAppUrl);
+          const normalized = { ...parsed, webAppUrl: normalizedUrl };
+          if (normalizedUrl !== parsed.webAppUrl) {
+            localStorage.setItem(APPS_SCRIPT_CONFIG_KEY, JSON.stringify(normalized));
           }
-          return parsed;
+          return normalized;
         }
       }
       return { 
@@ -103,7 +120,11 @@ export class AppsScriptService {
 
   public static saveConfig(config: Partial<AppsScriptConfig>): AppsScriptConfig {
     const current = this.getConfig();
-    const updated = { ...current, ...config };
+    const updated = {
+      ...current,
+      ...config,
+      ...(typeof config.webAppUrl === 'string' ? { webAppUrl: normalizeAppsScriptUrl(config.webAppUrl) } : {}),
+    };
     localStorage.setItem(APPS_SCRIPT_CONFIG_KEY, JSON.stringify(updated));
     return updated;
   }
@@ -115,7 +136,7 @@ export class AppsScriptService {
     if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('preview') === '1') {
       return { status: 'error', message: 'وضع المعاينة المحلية مخصص للعرض ولا يرسل تغييرات إلى Google Sheets.' };
     }
-    const targetUrl = webAppUrl && webAppUrl.trim() ? webAppUrl.trim() : DEFAULT_APPS_SCRIPT_URL;
+    const targetUrl = normalizeAppsScriptUrl(webAppUrl);
     const action = String(body?.action || '').trim();
     const idempotencyKey = body?.idempotencyKey || generateIdempotencyKey(action || 'post');
     const enrichedBody = { ...body, idempotencyKey };
@@ -200,7 +221,7 @@ export class AppsScriptService {
   /**
    * Universal JSONP requester that completely bypasses CORS restrictions
    */
-  private static loadViaJsonp(baseUrl: string, timeoutMs: number = 7000, action: string = 'get_all', params: Record<string, string> = {}): Promise<any> {
+  private static loadViaJsonp(baseUrl: string, timeoutMs: number = 20000, action: string = 'get_all', params: Record<string, string> = {}): Promise<any> {
     return new Promise((resolve, reject) => {
       if (typeof window === 'undefined') {
         return reject(new Error('Window is undefined'));
@@ -270,18 +291,11 @@ export class AppsScriptService {
     categoryItems?: CategoryItem[];
     similarCategoryGroups?: SimilarCategoryGroup[];
   }> {
-    const inputUrl = (webAppUrl && webAppUrl.trim()) ? webAppUrl.trim() : DEFAULT_APPS_SCRIPT_URL;
+    const inputUrl = normalizeAppsScriptUrl(webAppUrl);
     const isAdmin = Boolean(getAdminToken());
 
-    // Prepare candidate URLs (support both /exec and /dev seamlessly)
-    const urlsToTry: string[] = [];
-    urlsToTry.push(inputUrl);
-
-    if (inputUrl.endsWith('/dev')) {
-      urlsToTry.push(inputUrl.replace(/\/dev$/, '/exec'));
-    } else if (inputUrl.endsWith('/exec')) {
-      urlsToTry.push(inputUrl.replace(/\/exec$/, '/dev'));
-    }
+    // Public storefronts must use the deployed web app. /dev is editor-only and can return stale code.
+    const urlsToTry: string[] = [inputUrl];
 
     let lastError: any = null;
 
