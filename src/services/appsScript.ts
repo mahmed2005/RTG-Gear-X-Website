@@ -3,7 +3,7 @@
  * Enables Google Sheets and Google Drive to act as a 100% free, real-time backend database for RTG Gear X
  */
 
-import { Product, PubgAccount, UcPackage, Order, StoreSettings, PubgSellSubmission, DeliveryCityRate, CategoryItem, CategoryStatus, SimilarCategoryGroup, HomepageConfig } from '../types';
+import { Product, PubgAccount, UcPackage, Order, StoreSettings, PubgSellSubmission, DeliveryCityRate, CategoryItem, CategoryStatus, SimilarCategoryGroup, HomepageConfig, PromoCode, PromoCodeValidation } from '../types';
 import { getAdminAuthHeaders, getAdminToken, generateIdempotencyKey } from '../utils/adminAuth';
 import { safeStorage } from '../utils/safeStorage';
 
@@ -142,7 +142,7 @@ export class AppsScriptService {
     const idempotencyKey = body?.idempotencyKey || generateIdempotencyKey(action || 'post');
     const enrichedBody = { ...body, idempotencyKey };
 
-    const isPublicAction = action === 'submit_order' || action === 'submit_pubg_sell' || action === 'submit_pubg_account';
+    const isPublicAction = action === 'submit_order' || action === 'submit_pubg_sell' || action === 'submit_pubg_account' || action === 'start_pubg_video_upload' || action === 'upload_pubg_video_chunk' || action === 'validate_promo_code';
     const isAuthBridgeAction = action === 'verify_admin_login' || action === 'save_admin_credentials' || action === 'update_admin_credentials';
     const token = getAdminToken();
     const isGasStaticAdmin = Boolean(token) && String(token).startsWith('gas_session_');
@@ -430,6 +430,100 @@ export class AppsScriptService {
       message: result?.status === 'success' ? undefined : (result?.message || 'تعذر إرسال الطلب. تحقق من الاتصال ثم حاول مرة أخرى.'),
       code: typeof result?.code === 'string' ? result.code : undefined,
     };
+  }
+
+  /** Upload a PUBG video in small sequential chunks to Google Drive. */
+  public static async uploadPubgVideo(
+    webAppUrl: string,
+    file: File,
+    onProgress?: (percent: number) => void
+  ): Promise<{ success: boolean; videoUrl?: string; message?: string }> {
+    const started = await this.sendPost(webAppUrl, {
+      action: 'start_pubg_video_upload',
+      data: { fileName: file.name, mimeType: file.type || 'video/mp4', size: file.size },
+    });
+    if (started?.status !== 'success' || !started.uploadId) {
+      return { success: false, message: started?.message || 'تعذر تجهيز رفع الفيديو.' };
+    }
+
+    const chunkSize = Math.max(256 * 1024, Number(started.chunkSize) || 4 * 1024 * 1024);
+    const toBase64 = async (blob: Blob): Promise<string> => {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let binary = '';
+      const blockSize = 0x8000;
+      for (let offset = 0; offset < bytes.length; offset += blockSize) {
+        binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + blockSize, bytes.length)));
+      }
+      return btoa(binary);
+    };
+
+    for (let start = 0; start < file.size; start += chunkSize) {
+      const end = Math.min(start + chunkSize, file.size);
+      const chunkBase64 = await toBase64(file.slice(start, end));
+      const response = await this.sendPost(webAppUrl, {
+        action: 'upload_pubg_video_chunk',
+        data: { uploadId: started.uploadId, start, total: file.size, chunkBase64 },
+      });
+      if (response?.status !== 'success') {
+        return { success: false, message: response?.message || 'تعذر رفع الفيديو. أعد المحاولة.' };
+      }
+      onProgress?.(Math.round((end / file.size) * 100));
+      if (response.complete) {
+        return { success: true, videoUrl: response.videoUrl };
+      }
+    }
+
+    return { success: false, message: 'انتهى رفع البيانات دون تأكيد حفظ الفيديو.' };
+  }
+
+  public static async validatePromoCode(webAppUrl: string, code: string, subtotal: number): Promise<PromoCodeValidation> {
+    const response = await this.sendPost(webAppUrl, {
+      action: 'validate_promo_code',
+      data: { code: code.trim(), subtotal },
+    });
+    return {
+      success: response?.status === 'success',
+      code: response?.code,
+      discountType: response?.discountType,
+      value: Number(response?.value) || 0,
+      discountAmount: Number(response?.discountAmount) || 0,
+      minimumSubtotal: Number(response?.minimumSubtotal) || 0,
+      message: response?.message,
+    };
+  }
+
+  public static async fetchPromoCodes(webAppUrl?: string): Promise<PromoCode[]> {
+    const inputUrl = (webAppUrl && webAppUrl.trim()) ? normalizeAppsScriptUrl(webAppUrl) : this.getConfig().webAppUrl;
+    const token = getAdminToken();
+    const gasSessionToken = token?.startsWith('gas_session_') ? token.slice('gas_session_'.length) : '';
+    let response: any;
+    if (gasSessionToken) {
+      response = await this.loadViaJsonp(inputUrl, 15000, 'get_promo_codes', { sessionToken: gasSessionToken });
+    } else if (token) {
+      const targetUrl = `${inputUrl}${inputUrl.includes('?') ? '&' : '?'}action=get_promo_codes`;
+      const proxyResponse = await fetch(`/api/apps-script-proxy?url=${encodeURIComponent(targetUrl)}`, { headers: getAdminAuthHeaders() });
+      response = await proxyResponse.json().catch(() => null);
+    } else {
+      throw new Error('انتهت جلسة الإدارة. سجّل الدخول مجدداً.');
+    }
+    if (response?.status !== 'success' || !Array.isArray(response.promoCodes)) {
+      throw new Error(response?.message || 'تعذر جلب أكواد الخصم.');
+    }
+    return response.promoCodes as PromoCode[];
+  }
+
+  public static async savePromoCode(webAppUrl: string, code: PromoCode): Promise<boolean> {
+    const token = getAdminToken();
+    const sessionToken = token?.startsWith('gas_session_') ? token.slice('gas_session_'.length) : '';
+    const response = await this.sendPost(webAppUrl, { action: 'save_promo_code', sessionToken, data: code });
+    return response?.status === 'success';
+  }
+
+  public static async deletePromoCode(webAppUrl: string, id: string): Promise<boolean> {
+    const token = getAdminToken();
+    const sessionToken = token?.startsWith('gas_session_') ? token.slice('gas_session_'.length) : '';
+    const response = await this.sendPost(webAppUrl, { action: 'delete_promo_code', sessionToken, id });
+    return response?.status === 'success';
   }
 
   /**

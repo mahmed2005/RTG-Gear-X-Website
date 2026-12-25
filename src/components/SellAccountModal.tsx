@@ -44,10 +44,12 @@ export const SellAccountModal: React.FC = () => {
   // Video File Upload / URL (Field 15)
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [videoPreviewUrl, setVideoPreviewUrl] = useState<string>('');
-  const [videoBase64, setVideoBase64] = useState<string>('');
   const [fallbackVideoUrl, setFallbackVideoUrl] = useState('');
-  const [isProcessingVideo, setIsProcessingVideo] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [confirmReviewOpen, setConfirmReviewOpen] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [isComplete, setIsComplete] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -58,12 +60,13 @@ export const SellAccountModal: React.FC = () => {
     if (!file) return;
 
     if (!file.type.startsWith('video/')) {
-      alert('يرجى اختيار ملف فيديو صالح بصيغة MP4 أو WebM أو MOV');
+      setFormError('اختر ملف فيديو صالحاً بصيغة MP4 أو WebM أو MOV.');
+      e.target.value = '';
       return;
     }
 
-    if (file.size > 35 * 1024 * 1024) {
-      alert('حجم الفيديو أكبر من الحد المسموح. الحد الأقصى 35 ميجابايت و40 ثانية.');
+    if (file.size > 100 * 1024 * 1024) {
+      setFormError('حجم الفيديو أكبر من الحد المسموح. الحد الأقصى 100 ميجابايت.');
       e.target.value = '';
       return;
     }
@@ -77,15 +80,15 @@ export const SellAccountModal: React.FC = () => {
         video.onloadedmetadata = () => resolve();
         video.onerror = () => reject(new Error('تعذر قراءة مدة الفيديو'));
       });
-      if (!Number.isFinite(video.duration) || video.duration > 40) {
+      if (!Number.isFinite(video.duration) || video.duration > 60) {
         URL.revokeObjectURL(objectUrl);
-        alert('مدة الفيديو يجب ألا تتجاوز 40 ثانية.');
+        setFormError('مدة الفيديو يجب ألا تتجاوز دقيقة واحدة.');
         e.target.value = '';
         return;
       }
     } catch {
       URL.revokeObjectURL(objectUrl);
-      alert('تعذر قراءة الفيديو. جرّب ملف MP4 أو WebM صالحاً.');
+      setFormError('تعذر قراءة الفيديو. جرّب ملف MP4 أو WebM صالحاً.');
       e.target.value = '';
       return;
     } finally {
@@ -95,18 +98,8 @@ export const SellAccountModal: React.FC = () => {
 
     setVideoFile(file);
     setVideoPreviewUrl(objectUrl);
-
-    setIsProcessingVideo(true);
-    const reader = new FileReader();
-    reader.onload = () => {
-      setVideoBase64(reader.result as string);
-      setIsProcessingVideo(false);
-    };
-    reader.onerror = () => {
-      alert('حدث خطأ أثناء قراءة ملف الفيديو');
-      setIsProcessingVideo(false);
-    };
-    reader.readAsDataURL(file);
+    setFallbackVideoUrl('');
+    setFormError('');
   };
 
   const removeSelectedVideo = () => {
@@ -115,7 +108,6 @@ export const SellAccountModal: React.FC = () => {
       URL.revokeObjectURL(videoPreviewUrl);
     }
     setVideoPreviewUrl('');
-    setVideoBase64('');
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -126,7 +118,7 @@ export const SellAccountModal: React.FC = () => {
     setApartmentLevel(''); setGoldCount(''); setUpgradableWeapons(''); setMaxedWeapons('');
     setCarsCount(''); setHashtagsCount(''); setLinkedServices(''); setSalePrice('');
     setSellerPhone(''); setTransferPhone(''); setSiteRating('5'); setIsAgreed(false);
-    setFallbackVideoUrl(''); setVideoFile(null); setVideoBase64('');
+    setFallbackVideoUrl(''); setVideoFile(null); setIsComplete(false); setUploadProgress(0);
     if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
     setVideoPreviewUrl('');
     if (fileInputRef.current) fileInputRef.current.value = '';
@@ -140,22 +132,27 @@ export const SellAccountModal: React.FC = () => {
       linkedServices, salePrice, sellerPhone, transferPhone,
     ];
     if (requiredDetails.some((value) => !value.trim())) {
-      alert('يرجى ملء جميع بيانات الحساب قبل الإرسال. إذا لم توجد ميزة في الحساب، اكتب «لا يوجد».');
+      setFormError('يرجى ملء بيانات الحساب المطلوبة. إذا لم توجد ميزة، اكتب «لا يوجد».');
       return;
     }
 
     if (!videoFile && !fallbackVideoUrl.trim()) {
-      alert('يرجى إرفاق فيديو الحساب (أقل من 40 ثانية) أو رابط الفيديو.');
+      setFormError('أرفق فيديو لا يتجاوز دقيقة و100 ميجابايت، أو ضع رابط فيديو صالحاً.');
       return;
     }
 
     if (!isAgreed) {
-      alert('يرجى الموافقة على الشروط وتأكيد تحويل رسوم العرض (5 دينار).');
+      setFormError('يرجى الموافقة على الشروط وتأكيد تحويل رسوم العرض (5 دينار).');
       return;
     }
+    setFormError('');
+    setConfirmReviewOpen(true);
+  };
 
+  const confirmAndSubmit = async () => {
+    setConfirmReviewOpen(false);
     setIsSubmitting(true);
-
+    setUploadProgress(0);
     try {
       const submission: Omit<PubgSellSubmission, 'id' | 'date' | 'status'> = {
         ownerName: ownerName.trim(),
@@ -174,27 +171,19 @@ export const SellAccountModal: React.FC = () => {
         transferPhone: transferPhone.trim(),
         storeReceivePhone: storeReceivePhone,
         videoUrl: fallbackVideoUrl.trim(),
-        videoFileBase64: videoBase64,
-        videoFileName: videoFile?.name,
-        videoMimeType: videoFile?.type,
         siteRating: siteRating,
         displayOnSite: 'لا', // Default to 'لا' in sheet until admin verifies 5 LYD and clicks approve
       };
 
-      const confirmed = window.confirm(
-        `راجع بيانات الحساب قبل الإرسال:\n\nالمالك: ${submission.ownerName}\nاسم الحساب: ${submission.accountName}\nالمستوى: ${submission.accountLevel}\nسعر البيع: ${submission.salePrice} د.ل\nهاتف البائع: ${submission.sellerPhone}\n\nتأكد من تحويل رسوم العرض (5 د.ل) إلى ${storeReceivePhone}. سيبقى الحساب مخفيًا حتى تراجعه الإدارة. هل تريد الحفظ والإرسال؟`
-      );
-      if (!confirmed) return;
-
-      const saved = await submitSellAccount(submission);
+      const saved = await submitSellAccount(submission, videoFile || undefined, setUploadProgress);
       if (!saved.success) {
-        alert(saved.message || 'تعذر إرسال الطلب. تأكد من الاتصال ثم حاول مرة أخرى.');
+        setFormError(saved.message || 'تعذر إرسال الطلب. تأكد من الاتصال ثم حاول مرة أخرى.');
       } else {
         resetForm();
-        alert('تم حفظ طلب عرض الحساب. أرسل رسالة واتساب لتأكيد الطلب وإرفاق إثبات تحويل رسوم 5 د.ل. سيظهر الحساب بعد موافقة الإدارة.');
+        setIsComplete(true);
       }
     } catch {
-      alert('تعذر إرسال الطلب الآن. بقيت بياناتك محفوظة في النموذج؛ حاول مرة أخرى بعد قليل.');
+      setFormError('تعذر إرسال الطلب الآن. بقيت بياناتك محفوظة؛ حاول مرة أخرى بعد قليل.');
     } finally {
       setIsSubmitting(false);
     }
@@ -216,7 +205,8 @@ export const SellAccountModal: React.FC = () => {
             <Loader2 className="w-10 h-10 text-red-500 animate-spin" />
             <div>
               <p className="text-base font-black text-white">جارٍ تسجيل الحساب...</p>
-              <p className="text-xs text-slate-300 mt-2">قد يستغرق رفع الفيديو لحظات. يرجى إبقاء الصفحة مفتوحة.</p>
+            <p className="text-xs text-slate-300 mt-2">{videoFile ? `جارٍ رفع الفيديو إلى ${uploadProgress}%، يرجى إبقاء الصفحة مفتوحة.` : 'جارٍ حفظ الطلب، يرجى الانتظار.'}</p>
+            {videoFile && <div className="w-56 h-2 bg-white/10 rounded-full overflow-hidden mt-3"><div className="h-full bg-gradient-to-r from-red-500 to-rose-400 transition-all" style={{ width: `${uploadProgress}%` }} /></div>}
             </div>
           </div>
         )}
@@ -247,6 +237,19 @@ export const SellAccountModal: React.FC = () => {
           </div>
         </div>
 
+        {isComplete ? (
+          <div className="p-7 sm:p-10 text-center space-y-5">
+            <div className="mx-auto w-16 h-16 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center"><CheckCircle2 className="w-9 h-9" /></div>
+            <div className="space-y-2">
+              <h3 className="text-xl font-black text-white">تم حفظ طلب عرض الحساب</h3>
+              <p className="text-sm text-slate-300 leading-7">أرسلنا تفاصيل الحساب إلى واتساب. أرفق إثبات تحويل رسوم العرض البالغة 5 د.ل. سيبقى الحساب مخفياً حتى تراجعه الإدارة.</p>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-3 justify-center">
+              <button type="button" onClick={() => setIsSellAccountOpen(false)} className="px-5 py-3 rounded-xl bg-white/10 hover:bg-white/15 text-white text-sm font-bold">العودة إلى الحسابات</button>
+              <button type="button" onClick={() => { setIsComplete(false); resetForm(); }} className="px-5 py-3 rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-bold">إضافة حساب آخر</button>
+            </div>
+          </div>
+        ) : <>
         {/* 5 LYD Fee Notice Banner */}
         <div className="mx-5 sm:mx-6 mt-3 p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center gap-3 text-xs text-amber-200">
           <AlertCircle className="w-5 h-5 text-amber-400 flex-shrink-0" />
@@ -258,6 +261,7 @@ export const SellAccountModal: React.FC = () => {
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4 max-h-[68vh] overflow-y-auto custom-scrollbar">
+          {formError && <div role="alert" className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs leading-6">{formError}</div>}
           {/* Section 1: Basic Info */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
@@ -484,9 +488,9 @@ export const SellAccountModal: React.FC = () => {
           {/* Section 6: Video Upload (Field 15) */}
           <div className="p-4 rounded-2xl bg-[#171a26] border border-white/10 space-y-3">
             <div className="flex items-center justify-between">
-                <span className="text-[11px] text-slate-400">MP4, WebM (حتى 40 ثانية و35 MB)</span>
+                <span className="text-[11px] text-slate-400">MP4, WebM (حتى دقيقة واحدة و100 MB)</span>
               <label className="text-xs font-bold text-white flex items-center gap-1.5">
-                <span>16. فيديو الحساب (استعراض لا يتجاوز 40 ثانية)</span>
+                <span>16. فيديو الحساب (حتى دقيقة واحدة)</span>
                 <Video className="w-4 h-4 text-red-500" />
               </label>
             </div>
@@ -513,7 +517,7 @@ export const SellAccountModal: React.FC = () => {
                     اضغط لاختيار فيديو الحساب من جهازك مباشرة
                   </span>
                   <span className="text-[10px] text-slate-500">
-                    سيُرفق الفيديو بطلبك ليتمكن الفريق من مراجعته
+                    سيُرفع الفيديو على دفعات بطلبك ليتمكن الفريق من مراجعته
                   </span>
                 </button>
               ) : (
@@ -598,10 +602,10 @@ export const SellAccountModal: React.FC = () => {
             <button
               type="submit"
               id="submit-sell-account-final-btn"
-              disabled={isSubmitting || isProcessingVideo}
+              disabled={isSubmitting}
               className="w-full py-4 bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 active:scale-98 text-white rounded-2xl font-black text-sm shadow-xl shadow-red-950/80 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
             >
-              {isSubmitting || isProcessingVideo ? (
+              {isSubmitting ? (
                 <>
                   <Loader2 className="w-5 h-5 animate-spin" />
                   <span>جارٍ تسجيل الحساب...</span>
@@ -615,6 +619,30 @@ export const SellAccountModal: React.FC = () => {
             </button>
           </div>
         </form>
+        {confirmReviewOpen && (
+          <div className="absolute inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div role="dialog" aria-modal="true" aria-labelledby="sell-review-title" className="w-full max-w-md rounded-3xl border border-red-500/30 bg-[#151824] shadow-2xl p-5 sm:p-6 text-right">
+              <div className="flex items-center gap-3 mb-4"><div className="w-10 h-10 rounded-xl bg-red-500/15 text-red-400 flex items-center justify-center"><ShieldCheck className="w-5 h-5" /></div><h3 id="sell-review-title" className="text-lg font-black text-white">راجع البيانات قبل الإرسال</h3></div>
+              <div className="rounded-2xl bg-black/25 border border-white/5 p-4 space-y-2 text-sm text-slate-300">
+                <p><span className="text-slate-500">المالك:</span> {ownerName}</p>
+                <p><span className="text-slate-500">اسم الحساب:</span> {accountName}</p>
+                <p><span className="text-slate-500">المستوى / الميثيك:</span> {accountLevel} / {mythicsCount}</p>
+                <p><span className="text-slate-500">السكنات / الميثيك الذهبي:</span> {apartmentLevel} / {goldCount}</p>
+                <p><span className="text-slate-500">الأسلحة المتطورة / المكتملة:</span> {upgradableWeapons} / {maxedWeapons}</p>
+                <p><span className="text-slate-500">السيارات / الألقاب / الربط:</span> {carsCount} / {hashtagsCount} / {linkedServices}</p>
+                <p><span className="text-slate-500">السعر:</span> {salePrice} د.ل</p>
+                <p><span className="text-slate-500">هاتف البائع / رقم التحويل:</span> {sellerPhone} / {transferPhone}</p>
+                <p><span className="text-slate-500">الفيديو:</span> {videoFile ? `${videoFile.name} (${(videoFile.size / (1024 * 1024)).toFixed(1)} MB)` : 'رابط فيديو'}</p>
+              </div>
+              <p className="text-xs text-amber-200 leading-6 mt-4">سيُرسل الطلب بعد موافقتك، وسيبقى مخفياً حتى مراجعة الإدارة. حوّل 5 د.ل إلى {storeReceivePhone}.</p>
+              <div className="grid grid-cols-2 gap-3 mt-5">
+                <button type="button" onClick={() => setConfirmReviewOpen(false)} className="py-3 rounded-xl bg-white/10 hover:bg-white/15 text-slate-200 text-sm font-bold">رجوع للتعديل</button>
+                <button type="button" onClick={confirmAndSubmit} className="py-3 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 text-white text-sm font-bold">تأكيد الإرسال</button>
+              </div>
+            </div>
+          </div>
+        )}
+        </>}
       </div>
     </div>
   );

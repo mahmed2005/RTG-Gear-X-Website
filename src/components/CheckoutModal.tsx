@@ -10,6 +10,10 @@ export const CheckoutModal: React.FC = () => {
     setIsCheckoutOpen,
     cart,
     cartTotal,
+    discountedCartTotal,
+    promoDiscount,
+    appliedPromo,
+    applyPromoCode,
     deliveryRates,
     submitGearOrder,
     setCurrentPage,
@@ -55,7 +59,7 @@ export const CheckoutModal: React.FC = () => {
     setAltPhone(filtered);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
@@ -87,6 +91,21 @@ export const CheckoutModal: React.FC = () => {
 
     if (isSubmitting) return;
     setIsSubmitting(true);
+
+    if (appliedPromo) {
+      try {
+        const checkedPromo = await applyPromoCode(appliedPromo.code);
+        if (!checkedPromo.success) {
+          setErrorMsg(checkedPromo.message || 'كود الخصم لم يعد صالحاً.');
+          setIsSubmitting(false);
+          return;
+        }
+      } catch {
+        setErrorMsg('تعذر التحقق من كود الخصم. حاول مرة أخرى.');
+        setIsSubmitting(false);
+        return;
+      }
+    }
 
     submitGearOrder({
       name: name.trim(),
@@ -136,7 +155,7 @@ export const CheckoutModal: React.FC = () => {
             <span className="font-bold">محتويات السلة ({cart.length} منتج):</span>
           </div>
           <span className="font-bold text-red-400 font-mono text-sm">
-            {cartTotal.toLocaleString()} د.ل
+            {discountedCartTotal.toLocaleString()} د.ل
           </span>
         </div>
 
@@ -349,6 +368,8 @@ export const CheckoutModal: React.FC = () => {
                 <span>إجمالي المنتجات:</span>
                 <span className="font-mono font-bold text-slate-200">{cartTotal.toLocaleString()} د.ل</span>
               </div>
+              {appliedPromo && promoDiscount > 0 && <div className="flex items-center justify-between text-emerald-300"><span>الخصم ({appliedPromo.code}):</span><span className="font-mono font-bold">-{promoDiscount.toFixed(2)} د.ل</span></div>}
+              {promoDiscount > 0 && <div className="flex items-center justify-between text-slate-400"><span>بعد الخصم:</span><span className="font-mono font-bold text-emerald-300">{discountedCartTotal.toFixed(2)} د.ل</span></div>}
               {cityDeliveryRate && (
                 <div className="flex items-center justify-between text-slate-400">
                   <span>سعر التوصيل ({selectedCity}):</span>
@@ -361,8 +382,8 @@ export const CheckoutModal: React.FC = () => {
               <span className="text-slate-300 font-bold">الإجمالي المتوقع:</span>
               <span className="text-xl font-black text-red-500 font-mono">
                 {typeof cityDeliveryRate?.price === 'number'
-                  ? `${(cartTotal + cityDeliveryRate.price).toLocaleString()} د.ل`
-                  : `${cartTotal.toLocaleString()} د.ل ${cityDeliveryRate ? `(+ ${cityDeliveryRate.priceDisplay})` : ''}`}
+                  ? `${(discountedCartTotal + cityDeliveryRate.price).toLocaleString()} د.ل`
+                  : `${discountedCartTotal.toLocaleString()} د.ل ${cityDeliveryRate ? `(+ ${cityDeliveryRate.priceDisplay})` : ''}`}
               </span>
             </div>
 

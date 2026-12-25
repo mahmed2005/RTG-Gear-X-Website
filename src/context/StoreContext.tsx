@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
-import { Product, PubgAccount, UcPackage, CartItem, Order, StoreSettings, LibyanCity, PubgSellSubmission, DeliveryCityRate, CategoryItem, CategoryStatus, SimilarCategoryGroup, HomepageConfig, AdminAuthStatus } from '../types';
+import { Product, PubgAccount, UcPackage, CartItem, Order, StoreSettings, LibyanCity, PubgSellSubmission, DeliveryCityRate, CategoryItem, CategoryStatus, SimilarCategoryGroup, HomepageConfig, AdminAuthStatus, PromoCode, PromoCodeValidation } from '../types';
 import { GoogleSheetsService } from '../services/googleSheets';
 import { AppsScriptService, PubgAccountSubmitResult } from '../services/appsScript';
 import { ALL_DELIVERY_RATES } from '../data/deliveryData';
@@ -54,6 +54,11 @@ interface StoreContextType {
   updateCartQuantity: (productId: string, quantity: number) => void;
   clearCart: () => void;
   cartTotal: number;
+  discountedCartTotal: number;
+  promoDiscount: number;
+  appliedPromo: PromoCode | null;
+  applyPromoCode: (code: string) => Promise<PromoCodeValidation>;
+  removePromoCode: () => void;
   cartItemsCount: number;
 
   // Modals
@@ -92,7 +97,7 @@ interface StoreContextType {
     phone: string;
   }) => void;
 
-  submitSellAccount: (data: Omit<PubgSellSubmission, 'id' | 'date' | 'status'>) => Promise<PubgAccountSubmitResult>;
+  submitSellAccount: (data: Omit<PubgSellSubmission, 'id' | 'date' | 'status'>, videoFile?: File, onVideoProgress?: (percent: number) => void) => Promise<PubgAccountSubmitResult>;
 
   // PUBG Submissions Management & Display toggle
   pubgSubmissions: PubgSellSubmission[];
@@ -230,6 +235,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [cart, setCart] = useState<CartItem[]>(() => 
     isLocalPreviewMode ? [] : safeStorage.getItem<CartItem[]>(STORAGE_KEYS.CART, [])
   );
+  const [appliedPromo, setAppliedPromo] = useState<PromoCode | null>(null);
 
   const [cities] = useState<LibyanCity[]>(LIBYAN_CITIES);
 
@@ -1166,12 +1172,31 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const clearCart = () => {
     setCart([]);
+    setAppliedPromo(null);
   };
 
   const cartTotal = cart.reduce(
     (sum, item) => sum + item.product.price * item.quantity,
     0
   );
+  const promoDiscount = appliedPromo && cartTotal >= (appliedPromo.minimumSubtotal || 0)
+    ? Math.min(cartTotal, appliedPromo.discountType === 'percent' ? cartTotal * appliedPromo.value / 100 : appliedPromo.value)
+    : 0;
+  const discountedCartTotal = Math.max(0, cartTotal - promoDiscount);
+
+  const applyPromoCode = async (code: string): Promise<PromoCodeValidation> => {
+    setAppliedPromo(null);
+    const config = AppsScriptService.getConfig();
+    if (!config.webAppUrl) return { success: false, message: 'تعذر الاتصال بالمتجر للتحقق من الكود.' };
+    const result = await AppsScriptService.validatePromoCode(config.webAppUrl, code, cartTotal);
+    if (result.success && result.code && result.discountType) {
+      setAppliedPromo({ id: result.code, code: result.code, discountType: result.discountType,
+        value: Number(result.value) || 0, usedCount: 0, active: true, minimumSubtotal: result.minimumSubtotal });
+    }
+    return result;
+  };
+
+  const removePromoCode = () => setAppliedPromo(null);
 
   const cartItemsCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
@@ -1242,7 +1267,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         price: c.product.price,
         quantity: c.quantity,
       })),
-      total: cartTotal,
+      total: discountedCartTotal + (parseFloat(String(customerData.deliveryFee || '0')) || 0),
+      promoCode: appliedPromo?.code,
+      discount: promoDiscount,
       date: new Date().toLocaleString('ar-LY'),
       status: 'pending',
     };
@@ -1277,8 +1304,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
 
     message += `\n*إجمالي المنتجات: ${cartTotal} د.ل*`;
+    if (appliedPromo && promoDiscount > 0) {
+      message += `\n*كود الخصم (${appliedPromo.code}): -${promoDiscount.toFixed(2)} د.ل*`;
+      message += `\n*الإجمالي بعد الخصم: ${discountedCartTotal.toFixed(2)} د.ل*`;
+    }
     if (customerData.deliveryFee && typeof customerData.deliveryFee === 'number') {
-      message += `\n*الإجمالي الكلي مع التوصيل: ${cartTotal + customerData.deliveryFee} د.ل*`;
+      message += `\n*الإجمالي الكلي مع التوصيل: ${discountedCartTotal + customerData.deliveryFee} د.ل*`;
     } else if (customerData.deliveryFee) {
       message += `\n*التوصيل التقديري: ${customerData.deliveryFee} د.ل*`;
     }
@@ -1298,7 +1329,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }) => {
     if (isLocalPreviewMode) return;
     const totalUc = orderData.pkg.ucAmount + orderData.pkg.bonusUc;
-    const pkgName = `${orderData.pkg.ucAmount} UC ${orderData.pkg.bonusUc > 0 ? `(+${orderData.pkg.bonusUc} مجاناً)` : ''}`;
+    const pkgName = `${totalUc} UC${orderData.pkg.bonusUc > 0 ? ` (${orderData.pkg.ucAmount} + ${orderData.pkg.bonusUc} مجاناً)` : ''}`;
 
     const nowMs = Date.now();
     if (nowMs - orderSubmissionGuardRef.current < 1500) return;
@@ -1328,7 +1359,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     message += `👤 *الاسم:* ${orderData.name}\n`;
     message += `📱 *الهاتف:* ${orderData.phone}\n`;
     message += `🆔 *PUBG ID:* ${orderData.pubgId}\n`;
-    message += `📦 *الباقة:* ${orderData.pkg.ucAmount} UC\n`;
+    message += `📦 *الباقة المختارة:* ${orderData.pkg.ucAmount} UC${orderData.pkg.bonusUc > 0 ? ` + ${orderData.pkg.bonusUc} UC مجاناً` : ''}\n`;
+    message += `✅ *إجمالي الشدات:* ${totalUc} UC\n`;
     message += `💰 *السعر:* ${orderData.pkg.price} د.ل\n`;
     message += `⏰ *الوقت:* ${formattedDate}\n\n`;
     message += `يرجى تأكيد الطلب وإرسال تفاصيل الدفع`;
@@ -1375,7 +1407,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   // Submit Sell Account
-  const submitSellAccount = async (data: Omit<PubgSellSubmission, 'id' | 'date' | 'status'>): Promise<PubgAccountSubmitResult> => {
+  const submitSellAccount = async (data: Omit<PubgSellSubmission, 'id' | 'date' | 'status'>, videoFile?: File, onVideoProgress?: (percent: number) => void): Promise<PubgAccountSubmitResult> => {
     if (isLocalPreviewMode) return { success: false, message: 'الإرسال غير متاح في وضع المعاينة.' };
     const newSubmission: PubgSellSubmission = {
       ...data,
@@ -1387,36 +1419,42 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     // If Google Apps Script Web App is connected, post directly to Google Sheet
     const appsScriptConfig = AppsScriptService.getConfig();
     if (!appsScriptConfig.webAppUrl) return { success: false, message: 'تعذر الاتصال حالياً. حاول مرة أخرى بعد قليل.' };
-    const saved = await AppsScriptService.submitPubgSellAccount(appsScriptConfig.webAppUrl, newSubmission);
+    let submissionToSave = newSubmission;
+    if (videoFile) {
+      const uploadedVideo = await AppsScriptService.uploadPubgVideo(appsScriptConfig.webAppUrl, videoFile, onVideoProgress);
+      if (!uploadedVideo.success || !uploadedVideo.videoUrl) {
+        return { success: false, message: uploadedVideo.message || 'تعذر رفع الفيديو. لم يتم إرسال طلب الحساب.' };
+      }
+      submissionToSave = { ...newSubmission, videoUrl: uploadedVideo.videoUrl };
+    }
+    const saved = await AppsScriptService.submitPubgSellAccount(appsScriptConfig.webAppUrl, submissionToSave);
     if (!saved.success) return saved;
-    newSubmission.videoUrl = saved.videoUrl || data.videoUrl || '';
+    newSubmission.videoUrl = saved.videoUrl || submissionToSave.videoUrl || data.videoUrl || '';
     delete newSubmission.videoFileBase64;
     delete newSubmission.videoFileName;
     delete newSubmission.videoMimeType;
     setPubgSubmissions((prev) => [newSubmission, ...prev]);
 
     let message = `*طلب عرض حساب PUBG للبيع – RTG Gear X* 👑\n\n`;
-    message += `👤 *الاسم الثلاثي:* ${data.ownerName || data.fullName || ''}\n`;
+    message += `👤 *الاسم الثلاثي:* ${data.ownerName || data.fullName || ''}\n\n`;
     message += `🎮 *اسم الحساب:* ${data.accountName}\n`;
-    message += `⭐ *مستوى الحساب (Level):* ${data.accountLevel}\n`;
-    message += `⚡ *مستوى القوة:* ${data.powerLevel || 'غير محدد'}\n`;
-    message += `👔 *عدد الميثيك العادي:* ${data.mythicsCount || '0'}\n`;
-    message += `✨ *عدد الميثيك الذهبي:* ${data.goldenMythicsCount || '0'}\n`;
+    message += `⭐ *مستوى الحساب:* ${data.accountLevel}\n`;
+    message += `👔 *الميثيك:* ${data.mythicsCount || '0'}\n`;
+    message += `✨ *الميثيك الذهبي:* ${data.goldCount || data.goldenMythicsCount || '0'}\n`;
     message += `🔫 *الأسلحة القابلة للتطوير:* ${data.upgradableWeapons || 'لا يوجد'}\n`;
-    message += `🔫 *الأسلحة المطورة ماكس:* ${data.maxedWeapons || 'لا يوجد'}\n`;
-    message += `🏎️ *سكنات السيارات:* ${data.carsCount || '0'}\n`;
-    message += `🏷️ *الهاشتاجات والألقاب:* ${data.hashtagsCount || '0'}\n`;
-    message += `🔗 *روابط ربط الحساب:* ${data.linkedServices || data.linkedAccounts || ''}\n`;
-    message += `💰 *سعر البيع المطلوب:* ${data.salePrice} د.ل\n`;
-    message += `📱 *رقم هاتف البائع:* ${data.sellerPhone || data.phone || ''}\n`;
-    message += `💸 *الرقم المحول منه 5 ليرات:* ${data.transferPhone}\n`;
+    message += `🔫 *الأسلحة المكتملة:* ${data.maxedWeapons || 'لا يوجد'}\n`;
+    message += `🏎️ *السيارات:* ${data.carsCount || '0'}\n`;
+    message += `🏷️ *الألقاب:* ${data.hashtagsCount || '0'}\n`;
+    message += `🔗 *الربط:* ${data.linkedServices || data.linkedAccounts || ''}\n\n`;
+    message += `💰 *سعر البيع:* ${data.salePrice} د.ل\n`;
+    message += `📱 *هاتف البائع:* ${data.sellerPhone || data.phone || ''}\n`;
+    message += `💸 *رقم التحويل:* ${data.transferPhone}\n`;
     if (newSubmission.videoUrl) {
-      message += `🎥 *رابط فيديو الحساب (أقل من 40 ثانية):* ${newSubmission.videoUrl}\n`;
+      message += `🎥 *فيديو الحساب:* ${newSubmission.videoUrl}\n`;
     }
     message += `\n✅ *تم التعهد بملكية الحساب وتحويل رسوم العرض إلى ${settings.transferFeePhone || 'الرقم الموضح في النموذج'}*`;
 
     openWhatsApp(settings.whatsappNumber, message);
-    setIsSellAccountOpen(false);
     return { success: true, videoUrl: newSubmission.videoUrl };
   };
 
@@ -2122,6 +2160,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         updateCartQuantity,
         clearCart,
         cartTotal,
+        discountedCartTotal,
+        promoDiscount,
+        appliedPromo,
+        applyPromoCode,
+        removePromoCode,
         cartItemsCount,
         isCheckoutOpen,
         setIsCheckoutOpen,

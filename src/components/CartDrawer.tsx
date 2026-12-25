@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useStore } from '../context/StoreContext';
-import { X, Trash2, Plus, Minus, ShoppingBag, ArrowLeft } from 'lucide-react';
+import { X, Trash2, Plus, Minus, ShoppingBag, ArrowLeft, Tag, Loader2, CheckCircle2 } from 'lucide-react';
 
 export const CartDrawer: React.FC = () => {
   const {
@@ -10,9 +10,18 @@ export const CartDrawer: React.FC = () => {
     removeFromCart,
     updateCartQuantity,
     cartTotal,
+    discountedCartTotal,
+    promoDiscount,
+    appliedPromo,
+    applyPromoCode,
+    removePromoCode,
     setIsCheckoutOpen,
     setCurrentPage,
   } = useStore();
+  const [promoInput, setPromoInput] = useState('');
+  const [promoMessage, setPromoMessage] = useState('');
+  const [promoSuccess, setPromoSuccess] = useState(false);
+  const [isCheckingPromo, setIsCheckingPromo] = useState(false);
 
   if (!isCartOpen) return null;
 
@@ -24,6 +33,23 @@ export const CartDrawer: React.FC = () => {
   const handleBrowse = () => {
     setIsCartOpen(false);
     setCurrentPage('products');
+  };
+
+  const handleApplyPromo = async () => {
+    if (!promoInput.trim() || isCheckingPromo) return;
+    setIsCheckingPromo(true);
+    setPromoMessage('');
+    setPromoSuccess(false);
+    try {
+      const result = await applyPromoCode(promoInput);
+      setPromoSuccess(result.success);
+      setPromoMessage(result.success ? `تم تطبيق الكود، وفرت ${Number(result.discountAmount || 0).toFixed(2)} د.ل` : (result.message || 'هذا الكود غير صالح.'));
+    } catch {
+      setPromoSuccess(false);
+      setPromoMessage('تعذر التحقق من الكود الآن. حاول مرة أخرى.');
+    } finally {
+      setIsCheckingPromo(false);
+    }
   };
 
   return (
@@ -140,10 +166,26 @@ export const CartDrawer: React.FC = () => {
         {/* Footer with Total and Checkout Button */}
         {cart.length > 0 && (
           <div className="pt-4 border-t border-white/10 space-y-4">
+            <div className="rounded-2xl border border-white/10 bg-[#171a26] p-3 space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-200"><Tag className="w-4 h-4 text-red-400" /><span>كود الخصم</span></div>
+              {appliedPromo ? (
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="text-emerald-300 flex items-center gap-1.5"><CheckCircle2 className="w-4 h-4" />{appliedPromo.code} · خصم {promoDiscount.toFixed(2)} د.ل</span>
+                  <button type="button" onClick={() => { removePromoCode(); setPromoMessage(''); setPromoInput(''); }} className="text-red-300 hover:text-red-200 font-bold">إزالة</button>
+                </div>
+              ) : (
+                <div className="flex gap-2">
+                  <input value={promoInput} onChange={(e) => setPromoInput(e.target.value.toUpperCase())} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void handleApplyPromo(); } }} placeholder="أدخل الكود" className="min-w-0 flex-1 bg-black/30 border border-white/10 rounded-xl px-3 py-2.5 text-white text-xs outline-none focus:border-red-500" />
+                  <button type="button" disabled={isCheckingPromo} onClick={() => void handleApplyPromo()} className="px-4 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold disabled:opacity-60">{isCheckingPromo ? <Loader2 className="w-4 h-4 animate-spin" /> : 'تطبيق'}</button>
+                </div>
+              )}
+              {promoMessage && !appliedPromo && <p className={`text-[11px] ${promoSuccess ? 'text-emerald-300' : 'text-red-300'}`}>{promoMessage}</p>}
+            </div>
+            {promoDiscount > 0 && <div className="flex items-center justify-between text-xs"><span className="text-slate-400">بعد الخصم</span><span className="text-emerald-300 font-bold">{discountedCartTotal.toFixed(2)} د.ل</span></div>}
             <div className="flex items-center justify-between text-base">
               <span className="text-slate-400 font-semibold">:الإجمالي</span>
               <span className="text-xl font-black text-red-500 font-mono tracking-tight">
-                د.ل {cartTotal.toLocaleString()}
+                د.ل {discountedCartTotal.toLocaleString()}
               </span>
             </div>
 

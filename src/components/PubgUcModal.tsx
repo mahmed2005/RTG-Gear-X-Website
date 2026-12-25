@@ -16,6 +16,8 @@ export const PubgUcModal: React.FC = () => {
     phone: string;
     pubgId: string;
     uc: number;
+    baseUc: number;
+    bonusUc: number;
     price: number;
   } | null>(null);
 
@@ -63,7 +65,9 @@ export const PubgUcModal: React.FC = () => {
       name: name.trim(),
       phone: phone.trim(),
       pubgId: pubgId.trim(),
-      uc: selectedUcPackage.ucAmount,
+      uc: selectedUcPackage.ucAmount + selectedUcPackage.bonusUc,
+      baseUc: selectedUcPackage.ucAmount,
+      bonusUc: selectedUcPackage.bonusUc,
       price: selectedUcPackage.price,
     });
 
@@ -139,7 +143,7 @@ export const PubgUcModal: React.FC = () => {
               <div className="flex items-center justify-between text-slate-400">
                 <span>الباقة:</span>
                 <span className="text-amber-400 font-bold font-mono">
-                  {lastOrderDetails.uc} UC
+                  {lastOrderDetails.baseUc}{lastOrderDetails.bonusUc > 0 ? ` + ${lastOrderDetails.bonusUc} مجاني` : ''} = {lastOrderDetails.uc} UC
                 </span>
               </div>
               <div className="flex items-center justify-between text-slate-400">
@@ -177,7 +181,7 @@ export const PubgUcModal: React.FC = () => {
                   {selectedUcPackage.price} د.ل
                 </span>
                 <span className="bg-red-600/20 text-red-400 border border-red-500/30 text-xs px-2.5 py-1 rounded-lg font-bold font-mono">
-                  {selectedUcPackage.ucAmount} UC
+                  {selectedUcPackage.ucAmount}{selectedUcPackage.bonusUc > 0 ? ` + ${selectedUcPackage.bonusUc} مجاني` : ''} = {selectedUcPackage.ucAmount + selectedUcPackage.bonusUc} UC
                 </span>
               </div>
             </div>

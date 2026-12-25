@@ -138,6 +138,29 @@ export interface UcPackage {
   isAvailable?: boolean;
 }
 
+export interface PromoCode {
+  id: string;
+  code: string;
+  discountType: 'percent' | 'fixed';
+  value: number;
+  startDate?: string;
+  endDate?: string;
+  maxUses?: number;
+  usedCount: number;
+  minimumSubtotal?: number;
+  active: boolean;
+}
+
+export interface PromoCodeValidation {
+  success: boolean;
+  code?: string;
+  discountType?: 'percent' | 'fixed';
+  value?: number;
+  discountAmount?: number;
+  minimumSubtotal?: number;
+  message?: string;
+}
+
 export interface CartItem {
   product: Product;
   quantity: number;
@@ -165,6 +188,8 @@ export interface Order {
   date: string;
   status: 'pending' | 'processing' | 'completed' | 'cancelled';
   notes?: string;
+  promoCode?: string;
+  discount?: number;
   sheetSource?: string;
 }
 

@@ -644,7 +644,7 @@ async function startServer() {
     }
   });
 
-  // Public Safe Apps Script Order Proxy (Allowlisted ONLY to submit_order / submit_pubg_sell)
+  // Public-safe customer actions and sequential Drive video upload relay.
   app.post('/api/public/apps-script-order', async (req, res) => {
     try {
       const { url, payload, idempotencyKey } = req.body || {};
@@ -654,7 +654,7 @@ async function startServer() {
       }
 
       const action = String(payload?.action || '').trim();
-      if (action !== 'submit_order' && action !== 'submit_pubg_sell' && action !== 'submit_pubg_account') {
+      if (action !== 'submit_order' && action !== 'submit_pubg_sell' && action !== 'submit_pubg_account' && action !== 'start_pubg_video_upload' && action !== 'upload_pubg_video_chunk' && action !== 'validate_promo_code') {
         return res.status(403).json({ status: 'error', message: 'غير مصرح بتنفيذ هذا الإجراء عبر المسار العام' });
       }
 

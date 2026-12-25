@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useStore } from '../context/StoreContext';
-import { Product, PubgAccount, UcPackage, Category, CategoryItem, CategoryStatus, SimilarCategoryGroup } from '../types';
+import { Product, PubgAccount, UcPackage, Category, CategoryItem, CategoryStatus, SimilarCategoryGroup, PromoCode } from '../types';
 import { AppsScriptService, AppsScriptConfig } from '../services/appsScript';
 import { GOOGLE_APPS_SCRIPT_TEMPLATE } from '../services/appsScriptTemplate';
 import { DeliveryRatesAdmin } from './DeliveryRatesAdmin';
@@ -48,10 +48,11 @@ import {
   Power,
   Loader2,
   ClipboardList,
-  LayoutTemplate
+  LayoutTemplate,
+  Tag
 } from 'lucide-react';
 
-type AdminTab = 'products' | 'pubg_accounts' | 'pubg_uc' | 'delivery_rates' | 'categories' | 'incoming_orders' | 'homepage_cms' | 'admin_security' | 'social_contact' | 'sheets_sync';
+type AdminTab = 'products' | 'pubg_accounts' | 'pubg_uc' | 'delivery_rates' | 'categories' | 'incoming_orders' | 'homepage_cms' | 'admin_security' | 'social_contact' | 'discount_codes' | 'sheets_sync';
 
 interface DeleteItemState {
   type: 'product' | 'pubg_account' | 'pubg_uc' | 'category';
@@ -267,6 +268,78 @@ export const AdminDashboard: React.FC = () => {
     transferFeePhone: settings.transferFeePhone || '0943981577',
   });
   const [isSavingSocial, setIsSavingSocial] = useState(false);
+  const [promoCodes, setPromoCodes] = useState<PromoCode[]>([]);
+  const [promoForm, setPromoForm] = useState({ code: '', discountType: 'percent' as 'percent' | 'fixed', value: '10', startDate: '', endDate: '', maxUses: '', minimumSubtotal: '', active: true });
+  const [editingPromo, setEditingPromo] = useState<PromoCode | null>(null);
+  const [isLoadingPromos, setIsLoadingPromos] = useState(false);
+  const [isSavingPromo, setIsSavingPromo] = useState(false);
+
+  const loadPromoCodes = async () => {
+    setIsLoadingPromos(true);
+    try {
+      const loaded = await AppsScriptService.fetchPromoCodes();
+      setPromoCodes(loaded);
+    } catch (error: any) {
+      showToast('error', error?.message || 'تعذر جلب أكواد الخصم.');
+    } finally {
+      setIsLoadingPromos(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'discount_codes') void loadPromoCodes();
+  }, [activeTab]);
+
+  const handleSavePromoCode = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const config = AppsScriptService.getConfig();
+    const value = Number(promoForm.value);
+    if (!promoForm.code.trim() || value <= 0 || (promoForm.discountType === 'percent' && value > 100)) {
+      showToast('error', 'أدخل كوداً وقيمة خصم صحيحة.');
+      return;
+    }
+    const code: PromoCode = {
+      id: editingPromo?.id || `promo-${Date.now()}`,
+      code: promoForm.code.trim().toUpperCase().replace(/\s+/g, ''),
+      discountType: promoForm.discountType,
+      value,
+      startDate: promoForm.startDate,
+      endDate: promoForm.endDate,
+      maxUses: Number(promoForm.maxUses) || 0,
+      usedCount: editingPromo?.usedCount || 0,
+      minimumSubtotal: Number(promoForm.minimumSubtotal) || 0,
+      active: promoForm.active,
+    };
+    setIsSavingPromo(true);
+    try {
+      if (!config.webAppUrl || !await AppsScriptService.savePromoCode(config.webAppUrl, code)) throw new Error('تعذر حفظ الكود في Google Sheets.');
+      setPromoCodes((previous) => [...previous.filter((item) => item.id !== code.id), code]);
+      setEditingPromo(null);
+      setPromoForm({ code: '', discountType: 'percent', value: '10', startDate: '', endDate: '', maxUses: '', minimumSubtotal: '', active: true });
+      showToast('success', 'تم حفظ كود الخصم.');
+    } catch (error: any) {
+      showToast('error', error?.message || 'تعذر حفظ كود الخصم.');
+    } finally {
+      setIsSavingPromo(false);
+    }
+  };
+
+  const handleEditPromo = (code: PromoCode) => {
+    setEditingPromo(code);
+    setPromoForm({ code: code.code, discountType: code.discountType, value: String(code.value), startDate: code.startDate || '', endDate: code.endDate || '', maxUses: code.maxUses ? String(code.maxUses) : '', minimumSubtotal: code.minimumSubtotal ? String(code.minimumSubtotal) : '', active: code.active });
+  };
+
+  const handleDeletePromo = async (code: PromoCode) => {
+    const config = AppsScriptService.getConfig();
+    try {
+      if (!config.webAppUrl || !await AppsScriptService.deletePromoCode(config.webAppUrl, code.id)) throw new Error('تعذر حذف الكود.');
+      setPromoCodes((previous) => previous.filter((item) => item.id !== code.id));
+      if (editingPromo?.id === code.id) setEditingPromo(null);
+      showToast('success', 'تم حذف كود الخصم.');
+    } catch (error: any) {
+      showToast('error', error?.message || 'تعذر حذف الكود.');
+    }
+  };
 
   const showToast = (type: 'success' | 'error', text: string) => {
     setToastMsg({ type, text });
@@ -1081,6 +1154,18 @@ export const AdminDashboard: React.FC = () => {
           >
             <Share2 className="w-3.5 h-3.5 flex-shrink-0" />
             <span className="truncate">صفحات التواصل</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('discount_codes')}
+            className={`p-3 sm:p-3.5 rounded-2xl font-bold text-xs flex items-center justify-center gap-1.5 transition-all border cursor-pointer ${
+              activeTab === 'discount_codes'
+                ? 'bg-red-600 text-white border-red-500 shadow-lg shadow-red-950/60'
+                : 'bg-[#12141e] text-slate-300 border-white/10 hover:bg-white/5'
+            }`}
+          >
+            <Tag className="w-3.5 h-3.5 flex-shrink-0 text-amber-400" />
+            <span className="truncate">أكواد الخصم ({promoCodes.length})</span>
           </button>
 
           <button
@@ -2192,6 +2277,74 @@ export const AdminDashboard: React.FC = () => {
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'discount_codes' && (
+          <div className="space-y-6 animate-fadeIn">
+            <div className="bg-[#12141e] border border-white/10 rounded-3xl p-5 sm:p-6 shadow-xl space-y-5">
+              <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-4">
+                <div>
+                  <h2 className="text-lg font-black text-white flex items-center gap-2"><Tag className="w-5 h-5 text-amber-400" />إدارة أكواد الخصم</h2>
+                  <p className="text-xs text-slate-400 mt-1">حدد قيمة الكود ومدته وعدد مرات استخدامه. تُحفظ الأكواد في Google Sheets ويعاد التحقق منها عند الطلب.</p>
+                </div>
+                <button type="button" onClick={() => void loadPromoCodes()} disabled={isLoadingPromos} className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300" aria-label="تحديث الأكواد"><RefreshCw className={`w-4 h-4 ${isLoadingPromos ? 'animate-spin' : ''}`} /></button>
+              </div>
+
+              <form onSubmit={handleSavePromoCode} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 mb-1.5">كود الخصم</label>
+                  <input required value={promoForm.code} onChange={(e) => setPromoForm({ ...promoForm, code: e.target.value.toUpperCase() })} placeholder="RTG10" className="w-full rounded-xl bg-[#0e1017] border border-white/10 focus:border-red-500 px-3 py-3 text-sm text-white outline-none font-mono" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 mb-1.5">نوع الخصم</label>
+                  <select value={promoForm.discountType} onChange={(e) => setPromoForm({ ...promoForm, discountType: e.target.value as 'percent' | 'fixed' })} className="w-full rounded-xl bg-[#0e1017] border border-white/10 px-3 py-3 text-sm text-white outline-none"><option value="percent">نسبة مئوية (%)</option><option value="fixed">قيمة ثابتة (د.ل)</option></select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 mb-1.5">قيمة الخصم</label>
+                  <input required type="number" min="0.01" max={promoForm.discountType === 'percent' ? 100 : undefined} step="0.01" value={promoForm.value} onChange={(e) => setPromoForm({ ...promoForm, value: e.target.value })} className="w-full rounded-xl bg-[#0e1017] border border-white/10 px-3 py-3 text-sm text-white outline-none" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 mb-1.5">يبدأ من (اختياري)</label>
+                  <input type="date" value={promoForm.startDate} onChange={(e) => setPromoForm({ ...promoForm, startDate: e.target.value })} className="w-full rounded-xl bg-[#0e1017] border border-white/10 px-3 py-3 text-sm text-white outline-none" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 mb-1.5">ينتهي في (اختياري)</label>
+                  <input type="date" value={promoForm.endDate} onChange={(e) => setPromoForm({ ...promoForm, endDate: e.target.value })} className="w-full rounded-xl bg-[#0e1017] border border-white/10 px-3 py-3 text-sm text-white outline-none" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 mb-1.5">أقصى عدد استخدام (0 بلا حد)</label>
+                  <input type="number" min="0" value={promoForm.maxUses} onChange={(e) => setPromoForm({ ...promoForm, maxUses: e.target.value })} placeholder="مثال: 50" className="w-full rounded-xl bg-[#0e1017] border border-white/10 px-3 py-3 text-sm text-white outline-none" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 mb-1.5">الحد الأدنى للسلة (د.ل)</label>
+                  <input type="number" min="0" step="0.01" value={promoForm.minimumSubtotal} onChange={(e) => setPromoForm({ ...promoForm, minimumSubtotal: e.target.value })} placeholder="0" className="w-full rounded-xl bg-[#0e1017] border border-white/10 px-3 py-3 text-sm text-white outline-none" />
+                </div>
+                <label className="flex items-center gap-2 rounded-xl bg-[#0e1017] border border-white/10 px-3 py-3 text-xs font-bold text-slate-300 cursor-pointer">
+                  <input type="checkbox" checked={promoForm.active} onChange={(e) => setPromoForm({ ...promoForm, active: e.target.checked })} className="accent-red-500" />
+                  الكود مفعّل
+                </label>
+                <div className="sm:col-span-2 lg:col-span-3 flex flex-wrap gap-2 justify-end pt-2">
+                  {editingPromo && <button type="button" onClick={() => { setEditingPromo(null); setPromoForm({ code: '', discountType: 'percent', value: '10', startDate: '', endDate: '', maxUses: '', minimumSubtotal: '', active: true }); }} className="px-5 py-3 rounded-xl bg-white/10 text-slate-200 text-xs font-bold">إلغاء التعديل</button>}
+                  <button type="submit" disabled={isSavingPromo} className="px-6 py-3 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 text-white text-xs font-bold disabled:opacity-60 flex items-center gap-2">{isSavingPromo ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}{editingPromo ? 'حفظ التعديل' : 'إضافة الكود'}</button>
+                </div>
+              </form>
+            </div>
+
+            <div className="bg-[#12141e] border border-white/10 rounded-3xl p-5 sm:p-6 shadow-xl">
+              <h3 className="text-sm font-black text-white mb-4">الأكواد الحالية</h3>
+              {isLoadingPromos ? <div className="py-10 flex justify-center text-red-400"><Loader2 className="w-7 h-7 animate-spin" /></div> : promoCodes.length === 0 ? <p className="py-8 text-center text-sm text-slate-400">لا توجد أكواد خصم حتى الآن.</p> : (
+                <div className="space-y-2.5">
+                  {promoCodes.map((code) => <div key={code.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl bg-[#171a26] border border-white/5 p-4">
+                    <div className="text-right">
+                      <div className="flex items-center gap-2"><span className="font-mono text-sm font-black text-amber-300">{code.code}</span><span className={`text-[10px] px-2 py-1 rounded-lg ${code.active ? 'bg-emerald-500/10 text-emerald-300' : 'bg-slate-500/10 text-slate-400'}`}>{code.active ? 'مفعّل' : 'متوقف'}</span></div>
+                      <p className="text-xs text-slate-400 mt-1">{code.discountType === 'percent' ? `${code.value}%` : `${code.value} د.ل`} · استُخدم {code.usedCount}{code.maxUses ? ` من ${code.maxUses}` : ''}{code.endDate ? ` · حتى ${code.endDate}` : ''}</p>
+                    </div>
+                    <div className="flex gap-2"><button type="button" onClick={() => handleEditPromo(code)} className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-200 text-xs font-bold">تعديل</button><button type="button" onClick={() => void handleDeletePromo(code)} className="px-3.5 py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-300 text-xs font-bold">حذف</button></div>
+                  </div>)}
+                </div>
+              )}
             </div>
           </div>
         )}

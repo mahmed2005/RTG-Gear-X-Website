@@ -152,6 +152,9 @@ export const PubgVideoPlayer: React.FC<PubgVideoPlayerProps> = ({
   const controlsTimeoutRef = useRef<number | null>(null);
 
   const isDirectVideo = videoInfo.type === 'direct';
+  const sourceVideoUrl = videoInfo.fileId
+    ? `https://drive.google.com/file/d/${videoInfo.fileId}/view`
+    : videoInfo.rawUrl;
 
   // Toggle Play / Pause or Open Modal
   const togglePlay = (e?: React.MouseEvent) => {
@@ -453,14 +456,27 @@ export const PubgVideoPlayer: React.FC<PubgVideoPlayerProps> = ({
 
           {/* If Iframe (Google Drive / YouTube) and playing, show a small Fullscreen Helper Button in corner */}
           {!isDirectVideo && isPlaying && (
-            <button
-              onClick={toggleFullscreen}
-              className="absolute bottom-3 left-3 z-30 p-2 rounded-xl bg-black/80 hover:bg-black text-white text-xs border border-white/20 flex items-center gap-1.5 shadow-lg"
-              title="تكبير ملء الشاشة"
-            >
-              <Maximize2 className="w-4 h-4" />
-              <span className="text-[11px]">ملء الشاشة</span>
-            </button>
+            <>
+              <button
+                onClick={toggleFullscreen}
+                className="absolute bottom-3 left-3 z-30 p-2 rounded-xl bg-black/80 hover:bg-black text-white text-xs border border-white/20 flex items-center gap-1.5 shadow-lg"
+                title="تكبير ملء الشاشة"
+              >
+                <Maximize2 className="w-4 h-4" />
+                <span className="text-[11px]">ملء الشاشة</span>
+              </button>
+              <a
+                href={sourceVideoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(event) => event.stopPropagation()}
+                className="absolute bottom-3 right-3 z-30 p-2 rounded-xl bg-black/80 hover:bg-red-700 text-white text-xs border border-white/20 flex items-center gap-1.5 shadow-lg"
+                title="فتح الفيديو من المصدر"
+              >
+                <ExternalLink className="w-4 h-4" />
+                <span className="text-[11px]">فتح المصدر</span>
+              </a>
+            </>
           )}
         </div>
       ) : (

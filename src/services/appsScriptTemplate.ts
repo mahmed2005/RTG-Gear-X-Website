@@ -90,6 +90,17 @@ function doGet(e) {
       return createJsonResponse(adminCredentialsResponse);
     }
 
+    if (action === 'get_promo_codes') {
+      if (!hasValidAdminSession && !(configuredSecret && hasValidSecret)) {
+        var deniedPromoCodes = { status: 'error', message: 'انتهت جلسة الإدارة. سجّل الدخول مجدداً.' };
+        if (callback) return ContentService.createTextOutput(callback + '(' + JSON.stringify(deniedPromoCodes) + ')').setMimeType(ContentService.MimeType.JAVASCRIPT);
+        return createJsonResponse(deniedPromoCodes);
+      }
+      var promoCodesResponse = { status: 'success', promoCodes: getPromoCodes(ss) };
+      if (callback) return ContentService.createTextOutput(callback + '(' + JSON.stringify(promoCodesResponse) + ')').setMimeType(ContentService.MimeType.JAVASCRIPT);
+      return createJsonResponse(promoCodesResponse);
+    }
+
     if (action === 'get_categories') {
       var shouldSync = (e && e.parameter && (e.parameter.sync === '1' || e.parameter.sync === 'true'));
       var catResponseObj;
@@ -164,6 +175,9 @@ function doPost(e) {
       action === 'submit_order' ||
       action === 'submit_pubg_sell' ||
       action === 'submit_pubg_account' ||
+      action === 'start_pubg_video_upload' ||
+      action === 'upload_pubg_video_chunk' ||
+      action === 'validate_promo_code' ||
       action === 'verify_admin_login' ||
       action === 'logout_admin_session'
     );
@@ -172,11 +186,16 @@ function doPost(e) {
     try {
       expectedSecret = PropertiesService.getScriptProperties().getProperty('RTG_APPS_SCRIPT_SECRET') || '';
     } catch (secPropErr) {}
+    var postAdminSessionToken = String(payload.sessionToken || '');
+    var hasValidPostAdminSession = false;
+    if (postAdminSessionToken) {
+      try { hasValidPostAdminSession = Boolean(CacheService.getScriptCache().get('rtg_admin_session_' + postAdminSessionToken)); } catch (postSessionErr) {}
+    }
     if (expectedSecret && String(payload.scriptSecret || '') === expectedSecret) {
       hasValidSecretHeader = true;
     }
     if (!isPublicCustomerAction) {
-      if (expectedSecret && !hasValidSecretHeader) {
+      if (expectedSecret && !hasValidSecretHeader && !hasValidPostAdminSession) {
         return createJsonResponse({ status: 'error', message: 'غير مصرح: رمز حماية Google Apps Script غير صحيح' });
       }
     }
@@ -191,6 +210,149 @@ function doPost(e) {
         } catch (cachePutErr) {}
       }
       return ContentService.createTextOutput(jsonStrOut).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // رفع فيديوهات PUBG عبر Drive resumable upload لتجنب حد حجم POST واحد.
+    if (action === 'start_pubg_video_upload') {
+      var videoMeta = payload.data || payload;
+      var videoSize = Number(videoMeta.size) || 0;
+      var videoMime = String(videoMeta.mimeType || 'video/mp4');
+      if (videoSize <= 0 || videoSize > 100 * 1024 * 1024) {
+        return finishPost({ status: 'error', code: 'VIDEO_SIZE_INVALID', message: 'حجم الفيديو يجب ألا يتجاوز 100 ميجابايت.' });
+      }
+      if (videoMime.indexOf('video/') !== 0) {
+        return finishPost({ status: 'error', code: 'VIDEO_TYPE_INVALID', message: 'الملف المختار ليس فيديو صالحاً.' });
+      }
+      var videoFolderName = 'RTG_GEARX_UPLOADS';
+      var videoFolders = DriveApp.getFoldersByName(videoFolderName);
+      var videoFolder = videoFolders.hasNext() ? videoFolders.next() : DriveApp.createFolder(videoFolderName);
+      videoFolder.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      var safeVideoName = String(videoMeta.fileName || ('pubg_video_' + new Date().getTime() + '.mp4')).replace(/[\\/:*?"<>|]/g, '_').slice(0, 180);
+      var driveInit = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true', {
+        method: 'post',
+        contentType: 'application/json; charset=utf-8',
+        headers: {
+          Authorization: 'Bearer ' + ScriptApp.getOAuthToken(),
+          'X-Upload-Content-Type': videoMime,
+          'X-Upload-Content-Length': String(videoSize)
+        },
+        payload: JSON.stringify({ name: safeVideoName, mimeType: videoMime, parents: [videoFolder.getId()] }),
+        muteHttpExceptions: true
+      });
+      var driveInitCode = driveInit.getResponseCode();
+      var driveInitHeaders = driveInit.getAllHeaders();
+      var sessionUri = driveInitHeaders.Location || driveInitHeaders.location || '';
+      if ((driveInitCode !== 200 && driveInitCode !== 201) || !sessionUri) {
+        Logger.log('Drive resumable init failed: ' + driveInitCode + ' ' + driveInit.getContentText());
+        return finishPost({ status: 'error', code: 'VIDEO_UPLOAD_START_FAILED', message: 'تعذر تجهيز رفع الفيديو إلى التخزين. حاول مرة أخرى.' });
+      }
+      var uploadId = Utilities.getUuid();
+      CacheService.getScriptCache().put('rtg_pubg_upload_' + uploadId, JSON.stringify({
+        sessionUri: sessionUri, size: videoSize, mimeType: videoMime, fileName: safeVideoName
+      }), 21600);
+      return finishPost({ status: 'success', uploadId: uploadId, chunkSize: 4 * 1024 * 1024 });
+    }
+
+    if (action === 'upload_pubg_video_chunk') {
+      var chunkData = payload.data || payload;
+      var chunkId = String(chunkData.uploadId || '');
+      var chunkStart = Number(chunkData.start) || 0;
+      var chunkTotal = Number(chunkData.total) || 0;
+      var chunkBase64 = String(chunkData.chunkBase64 || '');
+      var uploadCache = CacheService.getScriptCache();
+      var uploadSessionRaw = chunkId ? uploadCache.get('rtg_pubg_upload_' + chunkId) : '';
+      if (!uploadSessionRaw) return finishPost({ status: 'error', code: 'VIDEO_UPLOAD_EXPIRED', message: 'انتهت جلسة رفع الفيديو. اختر الملف وأعد المحاولة.' });
+      var uploadSession = JSON.parse(uploadSessionRaw);
+      if (chunkTotal !== uploadSession.size || chunkStart < 0 || chunkStart >= chunkTotal || !chunkBase64) {
+        return finishPost({ status: 'error', code: 'VIDEO_CHUNK_INVALID', message: 'بيانات جزء الفيديو غير مكتملة.' });
+      }
+      var chunkBytes = Utilities.base64Decode(chunkBase64);
+      var chunkEnd = chunkStart + chunkBytes.length - 1;
+      if (chunkBytes.length <= 0 || chunkEnd >= chunkTotal) {
+        return finishPost({ status: 'error', code: 'VIDEO_CHUNK_INVALID', message: 'حجم جزء الفيديو غير صالح.' });
+      }
+      var driveChunkResponse = UrlFetchApp.fetch(uploadSession.sessionUri, {
+        method: 'put',
+        contentType: uploadSession.mimeType,
+        headers: { 'Content-Range': 'bytes ' + chunkStart + '-' + chunkEnd + '/' + chunkTotal },
+        payload: chunkBytes,
+        muteHttpExceptions: true
+      });
+      var chunkStatus = driveChunkResponse.getResponseCode();
+      if (chunkStatus === 308) {
+        var chunkHeaders = driveChunkResponse.getAllHeaders();
+        var uploadedRange = String(chunkHeaders.Range || chunkHeaders.range || '');
+        var rangeMatch = uploadedRange.match(/-(\d+)$/);
+        return finishPost({ status: 'success', complete: false, nextOffset: rangeMatch ? Number(rangeMatch[1]) + 1 : chunkEnd + 1 });
+      }
+      if (chunkStatus === 200 || chunkStatus === 201) {
+        var driveFile = JSON.parse(driveChunkResponse.getContentText() || '{}');
+        if (!driveFile.id) return finishPost({ status: 'error', code: 'VIDEO_UPLOAD_FAILED', message: 'لم يرجع التخزين ملف الفيديو.' });
+        UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(driveFile.id) + '/permissions?supportsAllDrives=true', {
+          method: 'post',
+          contentType: 'application/json; charset=utf-8',
+          headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+          payload: JSON.stringify({ type: 'anyone', role: 'reader' }),
+          muteHttpExceptions: true
+        });
+        uploadCache.remove('rtg_pubg_upload_' + chunkId);
+        return finishPost({ status: 'success', complete: true,
+          fileId: driveFile.id,
+          videoUrl: 'https://drive.google.com/file/d/' + driveFile.id + '/preview',
+          sourceUrl: 'https://drive.google.com/file/d/' + driveFile.id + '/view' });
+      }
+      Logger.log('Drive resumable chunk failed: ' + chunkStatus + ' ' + driveChunkResponse.getContentText());
+      return finishPost({ status: 'error', code: 'VIDEO_UPLOAD_FAILED', message: 'تعذر رفع جزء من الفيديو إلى التخزين. أعد المحاولة.' });
+    }
+
+    if (action === 'validate_promo_code') {
+      var promoRequest = payload.data || payload;
+      var promoResult = validatePromoCode(ss, promoRequest.code, Number(promoRequest.subtotal) || 0);
+      if (!promoResult.valid) return finishPost({ status: 'error', message: promoResult.message || 'كود الخصم غير صالح.' });
+      return finishPost({ status: 'success', code: promoResult.code, discountType: promoResult.discountType,
+        value: promoResult.value, discountAmount: promoResult.discountAmount, minimumSubtotal: promoResult.minimumSubtotal || 0, message: 'تم تطبيق كود الخصم.' });
+    }
+
+    if (action === 'save_promo_code' || action === 'delete_promo_code') {
+      var promoSessionToken = String(payload.sessionToken || '');
+      var promoSessionValid = hasValidSecretHeader || hasValidPostAdminSession;
+      if (!promoSessionValid && promoSessionToken) {
+        try { promoSessionValid = Boolean(CacheService.getScriptCache().get('rtg_admin_session_' + promoSessionToken)); } catch (promoSessionErr) {}
+      }
+      if (!promoSessionValid) return finishPost({ status: 'error', message: 'انتهت جلسة الإدارة. سجّل الدخول مجدداً.' });
+      var promoSheet = getPromoCodesSheet(ss);
+      if (action === 'delete_promo_code') {
+        var deletePromoId = String(payload.id || '').trim();
+        var allPromoRows = promoSheet.getDataRange().getValues();
+        for (var deletePromoIndex = 1; deletePromoIndex < allPromoRows.length; deletePromoIndex++) {
+          if (String(allPromoRows[deletePromoIndex][0] || '') === deletePromoId) {
+            promoSheet.deleteRow(deletePromoIndex + 1);
+            return finishPost({ status: 'success', message: 'تم حذف كود الخصم.' });
+          }
+        }
+        return finishPost({ status: 'error', message: 'لم يتم العثور على كود الخصم.' });
+      }
+      var promoData = payload.data || {};
+      var promoId = String(promoData.id || ('promo-' + Utilities.getUuid()));
+      var promoCodeText = String(promoData.code || '').trim().toUpperCase().replace(/\s+/g, '');
+      var promoType = promoData.discountType === 'fixed' ? 'fixed' : 'percent';
+      var promoValue = Number(promoData.value) || 0;
+      if (!promoCodeText || promoValue <= 0 || (promoType === 'percent' && promoValue > 100)) {
+        return finishPost({ status: 'error', message: 'اكتب كوداً صحيحاً وقيمة خصم موجبة.' });
+      }
+      var promoRowsForCheck = promoSheet.getDataRange().getValues();
+      for (var pci = 1; pci < promoRowsForCheck.length; pci++) {
+        if (String(promoRowsForCheck[pci][1] || '').trim().toUpperCase() === promoCodeText && String(promoRowsForCheck[pci][0] || '') !== promoId) {
+          return finishPost({ status: 'error', message: 'هذا الكود مستخدم بالفعل.' });
+        }
+      }
+      var promoRowData = [promoId, promoCodeText, promoType, promoValue, String(promoData.startDate || ''), String(promoData.endDate || ''),
+        Number(promoData.maxUses) || 0, Number(promoData.usedCount) || 0, promoData.active === false ? 'لا' : 'نعم', Number(promoData.minimumSubtotal) || 0];
+      var promoExistingRow = -1;
+      for (var pei = 1; pei < promoRowsForCheck.length; pei++) if (String(promoRowsForCheck[pei][0] || '') === promoId) promoExistingRow = pei + 1;
+      if (promoExistingRow > 0) promoSheet.getRange(promoExistingRow, 1, 1, promoRowData.length).setValues([promoRowData]);
+      else promoSheet.appendRow(promoRowData);
+      return finishPost({ status: 'success', id: promoId, message: 'تم حفظ كود الخصم.' });
     }
 
     // 1. إضافة أو تقديم حساب ببجي جديد
@@ -212,7 +374,7 @@ function doPost(e) {
           videoFinalUrl = uploadRes.previewUrl;
         } catch (vErr) {
           Logger.log('Video upload error: ' + vErr);
-          return createJsonResponse({ status: 'error', code: 'VIDEO_UPLOAD_FAILED', message: 'تعذر حفظ فيديو الحساب. لم يُرسل الطلب؛ أعد المحاولة بملف أصغر لا يتجاوز 35 ميجابايت و40 ثانية.' });
+          return createJsonResponse({ status: 'error', code: 'VIDEO_UPLOAD_FAILED', message: 'تعذر حفظ فيديو الحساب. لم يُرسل الطلب؛ أعد رفع الفيديو وحاول مرة أخرى.' });
         }
       } else if (/^\s*\[فيديو مرفوع:/i.test(String(videoFinalUrl))) {
         return createJsonResponse({ status: 'error', code: 'VIDEO_UPLOAD_REQUIRED', message: 'تعذر حفظ فيديو الحساب. اختر الملف من جديد ثم أعد المحاولة.' });
@@ -744,8 +906,19 @@ function doPost(e) {
         }
 
         var ordDetailsStr = '';
+        var orderItemsSubtotal = 0;
+        if (Array.isArray(order.items)) {
+          for (var oi = 0; oi < order.items.length; oi++) orderItemsSubtotal += (Number(order.items[oi].price) || 0) * (Number(order.items[oi].quantity) || 0);
+        }
+        var orderPromo = null;
+        var orderDiscount = 0;
+        if (order.promoCode) {
+          orderPromo = validatePromoCode(ss, order.promoCode, orderItemsSubtotal);
+          if (!orderPromo.valid) return finishPost({ status: 'error', code: 'PROMO_CODE_INVALID', message: orderPromo.message || 'كود الخصم لم يعد صالحاً.' });
+          orderDiscount = orderPromo.discountAmount || 0;
+        }
         if (Array.isArray(order.items) && order.items.length > 0) {
-          ordDetailsStr = JSON.stringify(order.items);
+          ordDetailsStr = JSON.stringify({ items: order.items, promoCode: orderPromo ? orderPromo.code : '', discount: orderDiscount });
         } else if (order.packageName || order.pubgId) {
           ordDetailsStr = JSON.stringify({
             packageName: order.packageName || '',
@@ -764,7 +937,7 @@ function doPost(e) {
           order.city || '',
           order.region || '',
           order.paymentMethod || 'نقدي',
-          Number(order.total) || 0,
+          Math.max(0, orderItemsSubtotal - orderDiscount + (parseFloat(String(order.deliveryFee || '0')) || 0)),
           order.status || 'قيد الانتظار',
           ordDetailsStr
         ]);
@@ -774,6 +947,11 @@ function doPost(e) {
           try {
             incrementProductsSalesCount(ss, order.items);
           } catch (salesErr) {}
+        }
+
+        if (orderPromo && orderPromo.rowNumber) {
+          var promoSheetUsed = getPromoCodesSheet(ss);
+          promoSheetUsed.getRange(orderPromo.rowNumber, 8).setValue((Number(promoSheetUsed.getRange(orderPromo.rowNumber, 8).getValue()) || 0) + 1);
         }
 
         return finishPost({ status: 'success', message: 'تم تسجيل الطلب في Google Sheets', id: newOrdId });
@@ -1323,6 +1501,64 @@ function findPubgRowIndex(sheetA, payload, aRows, cols) {
   return -1;
 }
 
+function getPromoCodesSheet(ss) {
+  var sheet = ss.getSheetByName('أكواد الخصم');
+  if (!sheet) {
+    sheet = ss.insertSheet('أكواد الخصم');
+    sheet.appendRow(['المعرف', 'الكود', 'نوع الخصم', 'القيمة', 'يبدأ', 'ينتهي', 'حد الاستخدام', 'عدد الاستخدام', 'الحالة', 'أقل قيمة للطلب']);
+  }
+  return sheet;
+}
+
+function getPromoCodes(ss) {
+  var sheet = getPromoCodesSheet(ss);
+  var rows = sheet.getDataRange().getValues();
+  var codes = [];
+  for (var i = 1; i < rows.length; i++) {
+    var row = rows[i];
+    if (!row[0] || !row[1]) continue;
+    codes.push({
+      id: String(row[0]), code: String(row[1]), discountType: String(row[2]) === 'fixed' ? 'fixed' : 'percent',
+      value: Number(row[3]) || 0, startDate: row[4] ? (row[4] instanceof Date ? row[4].toISOString().slice(0, 10) : String(row[4])) : '',
+      endDate: row[5] ? (row[5] instanceof Date ? row[5].toISOString().slice(0, 10) : String(row[5])) : '',
+      maxUses: Number(row[6]) || 0, usedCount: Number(row[7]) || 0, active: String(row[8]).toLowerCase() !== 'لا' && String(row[8]).toLowerCase() !== 'false',
+      minimumSubtotal: Number(row[9]) || 0
+    });
+  }
+  return codes;
+}
+
+function validatePromoCode(ss, inputCode, subtotal) {
+  var code = String(inputCode || '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!code) return { valid: false, message: 'اكتب كود الخصم أولاً.' };
+  var sheet = getPromoCodesSheet(ss);
+  var rows = sheet.getDataRange().getValues();
+  var now = new Date();
+  for (var i = 1; i < rows.length; i++) {
+    var row = rows[i];
+    if (String(row[1] || '').trim().toUpperCase().replace(/\s+/g, '') !== code) continue;
+    if (String(row[8]).toLowerCase() === 'لا' || String(row[8]).toLowerCase() === 'false') return { valid: false, message: 'كود الخصم غير مفعّل.' };
+    var startDate = row[4] ? new Date(row[4]) : null;
+    var endDate = row[5] ? new Date(row[5]) : null;
+    if (startDate && !isNaN(startDate.getTime()) && now < startDate) return { valid: false, message: 'لم يبدأ وقت استخدام هذا الكود بعد.' };
+    if (endDate && !isNaN(endDate.getTime())) {
+      endDate.setHours(23, 59, 59, 999);
+      if (now > endDate) return { valid: false, message: 'انتهت صلاحية كود الخصم.' };
+    }
+    var maxUses = Number(row[6]) || 0;
+    var usedCount = Number(row[7]) || 0;
+    if (maxUses > 0 && usedCount >= maxUses) return { valid: false, message: 'وصل كود الخصم إلى الحد المسموح من الاستخدام.' };
+    var minimumSubtotal = Number(row[9]) || 0;
+    if ((Number(subtotal) || 0) < minimumSubtotal) return { valid: false, message: 'قيمة السلة أقل من الحد الأدنى لهذا الكود.' };
+    var type = String(row[2]) === 'fixed' ? 'fixed' : 'percent';
+    var value = Number(row[3]) || 0;
+    var discountAmount = type === 'percent' ? (Number(subtotal) || 0) * value / 100 : value;
+    discountAmount = Math.min(Number(subtotal) || 0, Math.max(0, discountAmount));
+    return { valid: true, code: code, discountType: type, value: value, discountAmount: Math.round(discountAmount * 100) / 100, minimumSubtotal: minimumSubtotal, rowNumber: i + 1 };
+  }
+  return { valid: false, message: 'كود الخصم غير صحيح أو غير موجود.' };
+}
+
 // دالة جلب كافة بيانات المتجر وصفحات التواصل من Google Sheets (بدون أي بيانات سرية)
 function getAllStoreData(ss, includeOrders) {
   // 1. المنتجات
@@ -1667,6 +1903,8 @@ function getAllUnifiedOrders(ss) {
       var extraPubgId = '';
       var extraNotes = '';
       var extraDeliveryFee = '';
+      var extraPromoCode = '';
+      var extraDiscount = 0;
       var rawDetails = String(row[10] || '').trim();
       if (rawDetails) {
         try {
@@ -1674,10 +1912,13 @@ function getAllUnifiedOrders(ss) {
           if (Array.isArray(parsedJson)) {
             parsedItems = parsedJson;
           } else if (parsedJson && typeof parsedJson === 'object') {
+            if (Array.isArray(parsedJson.items)) parsedItems = parsedJson.items;
             extraPackageName = parsedJson.packageName || '';
             extraPubgId = parsedJson.pubgId || '';
             extraNotes = parsedJson.notes || '';
             extraDeliveryFee = parsedJson.deliveryFee || '';
+            extraPromoCode = parsedJson.promoCode || '';
+            extraDiscount = Number(parsedJson.discount) || 0;
           }
         } catch (parseErr) {
           extraPackageName = rawDetails;
@@ -1705,6 +1946,8 @@ function getAllUnifiedOrders(ss) {
         pubgId: extraPubgId || undefined,
         notes: extraNotes || undefined,
         deliveryFee: extraDeliveryFee || undefined,
+        promoCode: extraPromoCode || undefined,
+        discount: extraDiscount || undefined,
         sheetSource: shName
       });
     }

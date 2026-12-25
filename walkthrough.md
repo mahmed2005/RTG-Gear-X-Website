@@ -10,7 +10,7 @@ This security audit and hardening pass over **RTG GEAR X** resolved client/serve
 2. **Public vs. Admin API Separation (`server.ts`)**:
    - `GET /api/store` strips `adminAuth`, `adminPassword`, `orders`, and `pubgSubmissions` (no customer PII or credentials exposed publicly).
    - Protected admin read/write routes (`GET /api/admin/store`, `POST /api/store/product`, `POST /api/store/settings`, `POST /api/apps-script-proxy`, `POST /api/generate-description`, etc.) enforce `requireAdmin` Bearer authentication.
-   - Public Apps Script relay (`POST /api/public/apps-script-order`) restricts `action` to `submit_order`, `submit_pubg_sell`, and `submit_pubg_account` only, and forces `displayOnSite: 'لا'` / `approved: false` on public PUBG sell submissions.
+   - Public Apps Script relay (`POST /api/public/apps-script-order`) allows order/account submissions, resumable PUBG video upload chunks, and coupon validation. Public PUBG sell submissions still force `displayOnSite: 'لا'` / `approved: false`.
 3. **SSRF & Apps Script Shared Secret Protection (`server.ts`, `src/services/appsScript.ts`)**:
    - Enforced HTTPS Google Apps Script host allowlist (`script.google.com` / `script.googleusercontent.com`) on server-side sync and proxy endpoints (`isSafeAppsScriptUrl`), blocking private/metadata targets.
    - Express injects `APPS_SCRIPT_SECRET` server-side into `doGet` (`&secret=`) and `doPost` (`scriptSecret`) requests when configured; `GOOGLE_APPS_SCRIPT_TEMPLATE` enforces `RTG_APPS_SCRIPT_SECRET` via `PropertiesService.getScriptProperties()` once deployed by the site owner.
