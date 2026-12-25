@@ -5,6 +5,7 @@
 
 import { Product, PubgAccount, UcPackage, Order, StoreSettings, PubgSellSubmission, DeliveryCityRate, CategoryItem, CategoryStatus, SimilarCategoryGroup, HomepageConfig } from '../types';
 import { getAdminAuthHeaders, getAdminToken, generateIdempotencyKey } from '../utils/adminAuth';
+import { safeStorage } from '../utils/safeStorage';
 
 export interface AppsScriptConfig {
   webAppUrl: string;
@@ -99,7 +100,7 @@ export class AppsScriptService {
             : normalizeAppsScriptUrl(parsed.webAppUrl);
           const normalized = { ...parsed, webAppUrl: normalizedUrl };
           if (normalizedUrl !== parsed.webAppUrl) {
-            localStorage.setItem(APPS_SCRIPT_CONFIG_KEY, JSON.stringify(normalized));
+            safeStorage.setItem(APPS_SCRIPT_CONFIG_KEY, normalized);
           }
           return normalized;
         }
@@ -125,7 +126,7 @@ export class AppsScriptService {
       ...config,
       ...(typeof config.webAppUrl === 'string' ? { webAppUrl: normalizeAppsScriptUrl(config.webAppUrl) } : {}),
     };
-    localStorage.setItem(APPS_SCRIPT_CONFIG_KEY, JSON.stringify(updated));
+    safeStorage.setItem(APPS_SCRIPT_CONFIG_KEY, updated);
     return updated;
   }
 
