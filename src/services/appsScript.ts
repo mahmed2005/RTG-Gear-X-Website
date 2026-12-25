@@ -43,9 +43,14 @@ function doGet(e) {
       configuredSecret = PropertiesService.getScriptProperties().getProperty('RTG_APPS_SCRIPT_SECRET') || '';
     } catch (secErr) {}
     var hasValidSecret = !configuredSecret || (reqSecret && reqSecret === configuredSecret);
+    var sessionToken = (e && e.parameter && e.parameter.sessionToken) ? String(e.parameter.sessionToken) : '';
+    var hasValidAdminSession = false;
+    if (sessionToken) {
+      try { hasValidAdminSession = Boolean(CacheService.getScriptCache().get('rtg_admin_session_' + sessionToken)); } catch (sessionErr) {}
+    }
 
     if (action === 'get_all' || action === 'ping') {
-      var includeOrders = (e && e.parameter && (e.parameter.includeOrders === '1' || e.parameter.includeOrders === 'true')) && hasValidSecret;
+      var includeOrders = (e && e.parameter && (e.parameter.includeOrders === '1' || e.parameter.includeOrders === 'true')) && (hasValidAdminSession || (configuredSecret && hasValidSecret));
       var data = getAllStoreData(ss, includeOrders);
       var responseObj = { status: 'success', data: data };
       var jsonStr = JSON.stringify(responseObj);
@@ -60,15 +65,25 @@ function doGet(e) {
     }
 
     if (action === 'get_orders') {
-      if (!hasValidSecret) {
-        return createJsonResponse({ status: 'error', message: 'غير مصرح: رمز حماية السكريبت مطلوب لعرض الطلبات' });
+      if (!hasValidAdminSession && !(configuredSecret && hasValidSecret)) {
+        var deniedOrders = { status: 'error', message: 'غير مصرح: رمز حماية السكريبت مطلوب لعرض الطلبات' };
+        if (callback) {
+          return ContentService.createTextOutput(callback + '(' + JSON.stringify(deniedOrders) + ')')
+            .setMimeType(ContentService.MimeType.JAVASCRIPT);
+        }
+        return createJsonResponse(deniedOrders);
       }
       var unifiedOrders = getAllUnifiedOrders(ss);
-      return createJsonResponse({
+      var ordersResponse = {
         status: 'success',
         orders: unifiedOrders,
         count: unifiedOrders.length
-      });
+      };
+      if (callback) {
+        return ContentService.createTextOutput(callback + '(' + JSON.stringify(ordersResponse) + ')')
+          .setMimeType(ContentService.MimeType.JAVASCRIPT);
+      }
+      return createJsonResponse(ordersResponse);
     }
 
     if (action === 'get_categories') {
@@ -145,7 +160,8 @@ function doPost(e) {
       action === 'submit_order' ||
       action === 'submit_pubg_sell' ||
       action === 'submit_pubg_account' ||
-      action === 'verify_admin_login'
+      action === 'verify_admin_login' ||
+      action === 'logout_admin_session'
     );
     var hasValidSecretHeader = false;
     var expectedSecret = '';
@@ -884,7 +900,18 @@ function doPost(e) {
         loginData.username || payload.username,
         loginData.password || payload.password
       );
+      if (loginRes.status === 'success' && loginRes.verified) {
+        var sessionToken = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+        CacheService.getScriptCache().put('rtg_admin_session_' + sessionToken, loginRes.username, 21600);
+        loginRes.sessionToken = sessionToken;
+      }
       return createJsonResponse(loginRes);
+    }
+
+    if (action === 'logout_admin_session') {
+      var logoutToken = String(payload.sessionToken || '');
+      if (logoutToken) CacheService.getScriptCache().remove('rtg_admin_session_' + logoutToken);
+      return createJsonResponse({ status: 'success' });
     }
 
     // 13.5 حفظ وتحديث اسم المستخدم وكلمة المرور في ورقة "أمان الأدمن" بـ Google Sheets
@@ -1242,7 +1269,7 @@ function findPubgRowIndex(sheetA, payload, aRows, cols) {
 
   // 2. مطابقة بالمعرف أو الاسم أو التوقيت أو رقم الهاتف
   if (accId) {
-    var m = accId.match(/row-(\d+)/i);
+    var m = accId.match(/row-(d+)/i);
     if (m && m[1]) {
       var extractedRow = parseInt(m[1], 10);
       if (extractedRow > 1 && extractedRow <= aRows.length) {
@@ -1557,7 +1584,7 @@ function findAllMatchingSheets(ss, candidates) {
   if (!ss || !candidates) return result;
   var all = ss.getSheets();
   var normalize = function(str) {
-    return String(str || '').trim().toLowerCase().replace(/[\s_\-]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+    return String(str || '').trim().toLowerCase().replace(/[s_-]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
   };
   for (var s = 0; s < all.length; s++) {
     var name = all[s].getName();
@@ -1680,7 +1707,7 @@ function findSheet(ss, candidates) {
     return String(str || '')
       .trim()
       .toLowerCase()
-      .replace(/[\s_\-]/g, '')
+      .replace(/[s_-]/g, '')
       .replace(/[أإآ]/g, 'ا')
       .replace(/ة/g, 'ه')
       .replace(/ى/g, 'ي');
@@ -2889,7 +2916,7 @@ function createJsonResponse(data) {
 }
 
 // =========================================================================
-// قائمة Google Sheets والزر السريع لتنظيم وهيكلة الأوراق وحذف الزائد بضغطة واحدة
+// قائمة Google Sheets والزر السريع لتنظيم الصفحات مع الحفاظ على جميع الأوراق والبيانات
 // =========================================================================
 
 function onOpen(e) {
@@ -2897,7 +2924,7 @@ function onOpen(e) {
     var ui = SpreadsheetApp.getUi();
     ui.createMenu('⚡ RTG Gear X')
       .addItem('🛠️ فتح نافذة الزر السريع لتنظيم الصفحات', 'showRtgOrganizerModal')
-      .addItem('✨ تنظيم ومواءمة الصفحات الآن (ضغطة واحدة)', 'rtgQuickOrganizeFromMenu')
+      .addItem('✨ تنظيم ومواءمة الصفحات مع حفظ البيانات', 'rtgQuickOrganizeFromMenu')
       .addSeparator()
       .addItem('📊 مزامنة تصنيفات المنتجات الآن', 'rtgSyncCategoriesFromMenu')
       .addToUi();
@@ -2937,12 +2964,12 @@ function showRtgOrganizerModal() {
     '    <h2>تنظيم وهيكلة الصفحات مع لوحة الأدمن</h2>' +
     '    <p class="desc">بضغطة واحدة سيتم ضبط ملف الشيت بالكامل وحفظه ليتطابق مع متجر ولوحة تحكم RTG Gear X:</p>' +
     '    <ul class="steps">' +
-    '      <li>دمج الطلبات والإعدادات والتصنيفات من الأوراق المكررة أولاً دون فقدان بيانات.</li>' +
+    '      <li>إضافة الأوراق الرسمية والأعمدة الناقصة مع إبقاء الأوراق والبيانات الموجودة محفوظة.</li>' +
     '      <li>إضافة الأعمدة الناقصة (الظهور بالموقع والمبيعات) مع بقاء عمود المخزون (I) كما هو.</li>' +
-    '      <li>حذف الأوراق المكررة والفارغة فقط (مثل Sheet1 أو ورقة1 والنسخ المدمجة).</li>' +
+    '      <li>الاحتفاظ بالأوراق الإضافية والمكررة والفارغة دون حذفها.</li>' +
     '      <li>توحيد العناوين الداكنة وتجميد الصف الأول وترتيب التبويبات الـ 9 الرسمية (شاملة أمان الأدمن) وحفظها.</li>' +
     '    </ul>' +
-    '    <button id="runBtn" class="btn-main" onclick="runOrganizer()">⚡ تنظيم ومواءمة الصفحات وحذف الزائد الآن</button>' +
+    '    <button id="runBtn" class="btn-main" onclick="runOrganizer()">⚡ تنظيم الصفحات مع حفظ البيانات</button>' +
     '    <div id="reportBox" class="report"></div>' +
     '    <button class="btn-close" onclick="google.script.host.close()">إغلاق النافذة</button>' +
     '  </div>' +
@@ -2951,19 +2978,19 @@ function showRtgOrganizerModal() {
     '      var btn = document.getElementById("runBtn");' +
     '      var box = document.getElementById("reportBox");' +
     '      btn.disabled = true;' +
-    '      btn.innerText = "⏳ جاري الدمج وتعديل الأعمدة وحذف الزائد وحفظ الملف...";' +
+    '      btn.innerText = "⏳ جاري ترتيب الصفحات وحفظ البيانات...";' +
     '      box.className = "report";' +
     '      box.innerHTML = "";' +
     '      google.script.run' +
     '        .withSuccessHandler(function(res) {' +
     '          btn.disabled = false;' +
-    '          btn.innerText = "✅ تم التنظيم والحفظ بنجاح — اضغط للتشغيل مجدداً";' +
+    '          btn.innerText = "✅ تم التنظيم مع حفظ البيانات — اضغط للتشغيل مجدداً";' +
     '          if (!res || res.status !== "success") {' +
     '            box.className = "report err";' +
     '            box.innerText = (res && res.message) ? res.message : "حدث خطأ غير متوقع";' +
     '            return;' +
     '          }' +
-    '          var deletedTxt = (res.deletedSheets && res.deletedSheets.length > 0) ? res.deletedSheets.join("، ") : "لا يوجد";' +
+    '          var keptTxt = (res.keptExtraSheets && res.keptExtraSheets.length > 0) ? res.keptExtraSheets.join("، ") : "لا توجد أوراق إضافية";' +
     '          box.className = "report ok";' +
     '          box.innerHTML =' +
     '            "<strong>تمت مواءمة الملف وحفظه بالكامل!</strong>" +' +
@@ -2971,13 +2998,13 @@ function showRtgOrganizerModal() {
     '              "<div class=\\'stat-box\\'>أوراق رسمية جاهزة: <strong>" + (res.officialCount || 9) + "</strong></div>" +' +
     '              "<div class=\\'stat-box\\'>صفوف مدمجة: <strong>" + (res.mergedRows || 0) + "</strong></div>" +' +
     '              "<div class=\\'stat-box\\'>أعمدة مضافة: <strong>" + (res.upgradedColumns || 0) + "</strong></div>" +' +
-    '              "<div class=\\'stat-box\\'>أوراق محذوفة: <strong>" + (res.deletedSheets ? res.deletedSheets.length : 0) + "</strong></div>" +' +
+    '              "<div class=\\'stat-box\\'>أوراق إضافية محفوظة: <strong>" + (res.keptExtraSheets ? res.keptExtraSheets.length : 0) + "</strong></div>" +' +
     '            "</div>" +' +
-    '            "<div style=\\'margin-top:8px;font-size:11px;color:#cbd5e1;\\'>المحذوفة (مكررة/فارغة): " + deletedTxt + "</div>";' +
+    '            "<div style=\\'margin-top:8px;font-size:11px;color:#cbd5e1;\\'>الأوراق الإضافية التي بقيت محفوظة: " + keptTxt + "</div>";' +
     '        })' +
     '        .withFailureHandler(function(err) {' +
     '          btn.disabled = false;' +
-    '          btn.innerText = "⚡ تنظيم ومواءمة الصفحات وحذف الزائد الآن";' +
+    '          btn.innerText = "⚡ تنظيم الصفحات مع حفظ البيانات";' +
     '          box.className = "report err";' +
     '          box.innerText = "تعذر التنفيذ: " + (err && err.message ? err.message : err);' +
     '        })' +
@@ -2997,7 +3024,7 @@ function rtgQuickOrganizeFromMenu() {
   var ui = SpreadsheetApp.getUi();
   var confirm = ui.alert(
     'تنظيم ومواءمة الصفحات مع لوحة الأدمن',
-    'سيتم الآن دمج أي بيانات في الأوراق المكررة، إضافة الأعمدة الناقصة دون مسح بياناتك، حذف الأوراق المكررة والفارغة فقط، وترتيب التبويبات الـ 9 الرسمية (شاملة أمان الأدمن) وحفظها.\\n\\nهل تريد المتابعة؟',
+    'ستتم إضافة الأوراق والأعمدة الرسمية الناقصة وتنسيقها. ستبقى كل الأوراق والصفوف الموجودة محفوظة، ولن يحذف هذا التنظيم أي ورقة أو صف.\\n\\nهل تريد المتابعة؟',
     ui.ButtonSet.YES_NO
   );
   if (confirm !== ui.Button.YES) return;
@@ -3009,7 +3036,7 @@ function rtgQuickOrganizeFromMenu() {
     '• أوراق جديدة أُنشئت: ' + (res.createdSheets.length > 0 ? res.createdSheets.join('، ') : 'لا يوجد'),
     '• أعمدة ناقصة تمت إضافتها: ' + res.upgradedColumns,
     '• صفوف مدمجة من أوراق بديلة: ' + res.mergedRows,
-    '• أوراق مكررة/فارغة تم حذفها: ' + (res.deletedSheets.length > 0 ? res.deletedSheets.join('، ') : 'لا يوجد')
+    '• أوراق إضافية بقيت محفوظة: ' + (res.keptExtraSheets.length > 0 ? res.keptExtraSheets.join('، ') : 'لا يوجد')
   ];
   if (res.keptExtraSheets && res.keptExtraSheets.length > 0) {
     lines.push('• أوراق إضافية غير فارغة تم الإبقاء عليها حفاظاً على بياناتها: ' + res.keptExtraSheets.join('، '));
@@ -3263,7 +3290,6 @@ function rtgOrganizeAndSyncSheets(ssOpt) {
     var createdSheets = [];
     var upgradedColumns = 0;
     var mergedRows = 0;
-    var deletedSheets = [];
     var keptExtraSheets = [];
 
     var specs = [
@@ -3474,8 +3500,8 @@ function rtgOrganizeAndSyncSheets(ssOpt) {
       }
     }
 
-    // 3. دمج البيانات من الأوراق المكررة/البديلة قبل حذفها
-    var duplicateSheetsToDelete = [];
+    // 3. نسخ البيانات الناقصة من الأوراق البديلة مع الاحتفاظ بأوراق المصدر
+    var duplicateSheetsToKeep = [];
     for (var m = 0; m < canonicalSheets.length; m++) {
       var cEntry = canonicalSheets[m];
       var aliasesList = rtgCollectMatchingAliasSheets(ss, cEntry.spec.name, cEntry.spec.aliases, canonicalMap);
@@ -3488,36 +3514,29 @@ function rtgOrganizeAndSyncSheets(ssOpt) {
         } else {
           mergedRows += rtgMergeSimpleRowsByKey(dupSheet, cEntry.sheet, cEntry.spec.keyCols || [0], cEntry.spec.headers.length);
         }
-        duplicateSheetsToDelete.push(dupSheet);
+        duplicateSheetsToKeep.push(dupSheet);
       }
     }
 
     // مزامنة تصنيفات المنتجات الفعلية من عمود C وتحديث Product Count
     syncCategoriesWithProducts(ss);
 
-    // 4. حذف الأوراق المكررة (بعد دمجها) والأوراق الفارغة الزائدة فقط
-    var dupNameMap = {};
-    for (var di = 0; di < duplicateSheetsToDelete.length; di++) {
-      var ds = duplicateSheetsToDelete[di];
-      var dName = ds.getName();
-      if (!canonicalMap[dName] && !dupNameMap[dName]) {
-        dupNameMap[dName] = true;
-        if (ss.getSheets().length > 1) {
-          ss.deleteSheet(ds);
-          deletedSheets.push(dName);
-        }
+    // 4. تسجيل الأوراق المكررة والإضافية للاطلاع فقط؛ لا تُحذف أي ورقة
+    var keptNameMap = {};
+    for (var di = 0; di < duplicateSheetsToKeep.length; di++) {
+      var keptDuplicateName = duplicateSheetsToKeep[di].getName();
+      if (!canonicalMap[keptDuplicateName] && !keptNameMap[keptDuplicateName]) {
+        keptNameMap[keptDuplicateName] = true;
+        keptExtraSheets.push(keptDuplicateName);
       }
     }
-
     var remainingSheets = ss.getSheets();
     for (var rs = 0; rs < remainingSheets.length; rs++) {
       var rem = remainingSheets[rs];
       var remName = rem.getName();
       if (canonicalMap[remName]) continue;
-      if (rtgIsSheetBlankPlaceholder(rem) && ss.getSheets().length > 1) {
-        ss.deleteSheet(rem);
-        deletedSheets.push(remName);
-      } else {
+      if (!keptNameMap[remName]) {
+        keptNameMap[remName] = true;
         keptExtraSheets.push(remName);
       }
     }
@@ -3559,7 +3578,6 @@ function rtgOrganizeAndSyncSheets(ssOpt) {
       createdSheets: createdSheets,
       upgradedColumns: upgradedColumns,
       mergedRows: mergedRows,
-      deletedSheets: deletedSheets,
       keptExtraSheets: keptExtraSheets,
       savedAt: new Date().toISOString()
     };
@@ -3568,8 +3586,7 @@ function rtgOrganizeAndSyncSheets(ssOpt) {
       try { lock.releaseLock(); } catch (relErr) {}
     }
   }
-}
-`;
+}`;
 
 export const DEFAULT_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyLT7CH_DtGvX63okgIsf-PqWLTgxJk9y2lwtxiv3WWhfT0PQwLB9n-647sg0d5SKSeOA/exec';
 export const DEFAULT_DEV_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyLT7CH_DtGvX63okgIsf-PqWLTgxJk9y2lwtxiv3WWhfT0PQwLB9n-647sg0d5SKSeOA/exec';
@@ -3748,7 +3765,7 @@ export class AppsScriptService {
   /**
    * Universal JSONP requester that completely bypasses CORS restrictions
    */
-  private static loadViaJsonp(baseUrl: string, timeoutMs: number = 7000, action: string = 'get_all'): Promise<any> {
+  private static loadViaJsonp(baseUrl: string, timeoutMs: number = 7000, action: string = 'get_all', params: Record<string, string> = {}): Promise<any> {
     return new Promise((resolve, reject) => {
       if (typeof window === 'undefined') {
         return reject(new Error('Window is undefined'));
@@ -3787,7 +3804,8 @@ export class AppsScriptService {
       const script = document.createElement('script');
       script.id = callbackName;
       const sep = baseUrl.includes('?') ? '&' : '?';
-      script.src = `${baseUrl}${sep}action=${encodeURIComponent(action)}&callback=${callbackName}&_t=${Date.now()}`;
+      const extraParams = new URLSearchParams(params).toString();
+      script.src = `${baseUrl}${sep}action=${encodeURIComponent(action)}&callback=${callbackName}&_t=${Date.now()}${extraParams ? `&${extraParams}` : ''}`;
       script.async = true;
       script.onerror = () => {
         if (!isDone) {
@@ -3950,11 +3968,11 @@ export class AppsScriptService {
   ): Promise<boolean> {
     if (!webAppUrl || !webAppUrl.trim()) return false;
 
-    await this.sendPost(webAppUrl, {
+    const result = await this.sendPost(webAppUrl, {
       action: 'submit_pubg_account',
       data: submission,
     });
-    return true;
+    return result?.status === 'success';
   }
 
   /**
@@ -4221,13 +4239,30 @@ export class AppsScriptService {
   public static async fetchOrders(webAppUrl?: string): Promise<Order[]> {
     const inputUrl = (webAppUrl && webAppUrl.trim()) ? webAppUrl.trim() : DEFAULT_APPS_SCRIPT_URL;
     if (!inputUrl) return [];
-    const fullUrl = inputUrl.includes('?') ? `${inputUrl}&action=get_orders` : `${inputUrl}?action=get_orders`;
-    const res = await fetch(`/api/apps-script-proxy?url=${encodeURIComponent(fullUrl)}`, {
-      headers: getAdminAuthHeaders(),
+    const token = getAdminToken();
+    const gasSessionToken = token?.startsWith('gas_session_') ? token.slice('gas_session_'.length) : '';
+    const fullUrl = `${inputUrl}${inputUrl.includes('?') ? '&' : '?'}action=get_orders${gasSessionToken ? `&sessionToken=${encodeURIComponent(gasSessionToken)}` : ''}`;
+    try {
+      const res = await fetch(`/api/apps-script-proxy?url=${encodeURIComponent(fullUrl)}`, {
+        headers: getAdminAuthHeaders(),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.status === 'success' && Array.isArray(data.orders)) return data.orders;
+        if (data?.status === 'error') throw new Error(data.message || 'تعذر جلب الطلبات من Google Sheets');
+      }
+    } catch {
+      // Static hosts such as GitHub Pages have no /api proxy.
+    }
+
+    if (!token || !token.startsWith('gas_session_')) {
+      throw new Error('تعذر الوصول إلى الطلبات عبر الخادم. سجّل الدخول مجددًا ثم حاول التحديث.');
+    }
+    const data = await this.loadViaJsonp(inputUrl, 12000, 'get_orders', {
+      sessionToken: token.slice('gas_session_'.length),
     });
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data?.orders) ? data.orders : [];
+    if (data?.status === 'success' && Array.isArray(data.orders)) return data.orders;
+    throw new Error(data?.message || 'تعذر جلب الطلبات من Google Sheets. تحقق من صلاحية Web App ورمز الحماية.');
   }
 
   /**
@@ -4321,7 +4356,7 @@ export class AppsScriptService {
     webAppUrl: string,
     username: string,
     password: string
-  ): Promise<{ success: boolean; username?: string; message?: string }> {
+  ): Promise<{ success: boolean; username?: string; message?: string; token?: string }> {
     const targetUrl = (webAppUrl && webAppUrl.trim()) ? webAppUrl.trim() : DEFAULT_APPS_SCRIPT_URL;
     if (!targetUrl) {
       return { success: false, message: 'لم يتم إعداد رابط Google Apps Script' };
@@ -4338,6 +4373,7 @@ export class AppsScriptService {
         success: true,
         username: res.username || username.trim(),
         message: res.message,
+        token: res.sessionToken,
       };
     }
 
@@ -4345,6 +4381,14 @@ export class AppsScriptService {
       success: false,
       message: res?.message || 'اسم المستخدم أو كلمة المرور غير صحيحة!',
     };
+  }
+
+  public static async logoutAdminSession(webAppUrl: string, sessionToken: string): Promise<void> {
+    if (!webAppUrl || !sessionToken) return;
+    await this.sendPost(webAppUrl, {
+      action: 'logout_admin_session',
+      sessionToken,
+    });
   }
 
   /**

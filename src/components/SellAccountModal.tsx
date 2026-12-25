@@ -166,7 +166,17 @@ export const SellAccountModal: React.FC = () => {
         displayOnSite: 'لا', // Default to 'لا' in sheet until admin verifies 5 LYD and clicks approve
       };
 
-      submitSellAccount(submission);
+      const confirmed = window.confirm(
+        `راجع بيانات الحساب قبل الإرسال:\n\nالمالك: ${submission.ownerName}\nاسم الحساب: ${submission.accountName}\nالمستوى: ${submission.accountLevel}\nسعر البيع: ${submission.salePrice} د.ل\nهاتف البائع: ${submission.sellerPhone}\n\nتأكد من تحويل رسوم العرض (5 د.ل) إلى ${storeReceivePhone}. سيبقى الحساب مخفيًا حتى تراجعه الإدارة. هل تريد الحفظ والإرسال؟`
+      );
+      if (!confirmed) return;
+
+      const saved = await submitSellAccount(submission);
+      if (!saved) {
+        alert('لم يتم حفظ الطلب في Google Sheets. لم يتم إرسال رسالة واتساب. تحقق من اتصال Apps Script ثم حاول مجددًا.');
+      } else {
+        alert('تم حفظ طلب عرض الحساب. أرسل رسالة واتساب لتأكيد الطلب وإرفاق إثبات تحويل رسوم 5 د.ل. سيظهر الحساب بعد موافقة الإدارة.');
+      }
     } finally {
       setIsSubmitting(false);
     }

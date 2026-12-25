@@ -89,7 +89,7 @@ interface StoreContextType {
     phone: string;
   }) => void;
 
-  submitSellAccount: (data: Omit<PubgSellSubmission, 'id' | 'date' | 'status'>) => void;
+  submitSellAccount: (data: Omit<PubgSellSubmission, 'id' | 'date' | 'status'>) => Promise<boolean>;
 
   // PUBG Submissions Management & Display toggle
   pubgSubmissions: PubgSellSubmission[];
@@ -737,6 +737,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const logoutAdmin = async () => {
     const token = getAdminToken();
+    if (token?.startsWith('gas_session_')) {
+      const cfg = AppsScriptService.getConfig();
+      await AppsScriptService.logoutAdminSession(cfg.webAppUrl, token.slice('gas_session_'.length)).catch(() => {});
+    }
     if (token && !token.startsWith('gas_session_')) {
       fetch('/api/admin/auth/logout', {
         method: 'POST',
@@ -1340,8 +1344,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   // Submit Sell Account
-  const submitSellAccount = (data: Omit<PubgSellSubmission, 'id' | 'date' | 'status'>) => {
-    if (isLocalPreviewMode) return;
+  const submitSellAccount = async (data: Omit<PubgSellSubmission, 'id' | 'date' | 'status'>): Promise<boolean> => {
+    if (isLocalPreviewMode) return false;
     const newSubmission: PubgSellSubmission = {
       ...data,
       id: `sub-${Date.now()}`,
@@ -1349,21 +1353,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       status: 'pending',
     };
 
-    // Save locally
-    setPubgSubmissions((prev) => [newSubmission, ...prev]);
-
-    // If Google Sheets is connected, append to Google Sheet in real-time
-    const sheetsConfig = GoogleSheetsService.getConfig();
-    const token = GoogleSheetsService.getStoredToken();
-    if (token && sheetsConfig.spreadsheetId) {
-      GoogleSheetsService.appendPubgSubmissionToSheet(token, sheetsConfig.spreadsheetId, newSubmission).catch(console.error);
-    }
-
     // If Google Apps Script Web App is connected, post directly to Google Sheet
     const appsScriptConfig = AppsScriptService.getConfig();
-    if (appsScriptConfig.webAppUrl) {
-      AppsScriptService.submitPubgSellAccount(appsScriptConfig.webAppUrl, newSubmission).catch(console.error);
-    }
+    if (!appsScriptConfig.webAppUrl) return false;
+    const saved = await AppsScriptService.submitPubgSellAccount(appsScriptConfig.webAppUrl, newSubmission);
+    if (!saved) return false;
+    setPubgSubmissions((prev) => [newSubmission, ...prev]);
 
     let message = `*طلب عرض حساب PUBG للبيع – RTG Gear X* 👑\n\n`;
     message += `👤 *الاسم الثلاثي:* ${data.ownerName || data.fullName || ''}\n`;
@@ -1387,6 +1382,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     openWhatsApp(settings.whatsappNumber, message);
     setIsSellAccountOpen(false);
+    return true;
   };
 
   // Approve PUBG Submission (Add to live store PUBG accounts list)

@@ -80,7 +80,10 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess, onCancel
         const cfg = AppsScriptService.getConfig();
         const sheetsRes = await AppsScriptService.verifyAdminLogin(cfg.webAppUrl, cleanUser, password);
         if (sheetsRes.success) {
-          await completeAdminLogin(`gas_session_${Date.now()}`, sheetsRes.username || cleanUser);
+          await completeAdminLogin(
+            sheetsRes.token ? `gas_session_${sheetsRes.token}` : `gas_session_${Date.now()}`,
+            sheetsRes.username || cleanUser
+          );
           onLoginSuccess();
           return;
         }

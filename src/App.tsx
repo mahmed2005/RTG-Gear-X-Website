@@ -1,7 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { StoreProvider, useStore } from './context/StoreContext';
-import { SplashScreen } from './components/SplashScreen';
 import { Navbar } from './components/Navbar';
 import { HomeHero } from './components/HomeHero';
 import { FeaturesSection } from './components/FeaturesSection';
@@ -42,7 +41,6 @@ const AppContent: React.FC = () => {
     logoutAdmin,
     refreshAdminAuthStatus,
   } = useStore();
-  const [showSplash, setShowSplash] = useState<boolean>(true);
 
   // Support direct URL access via #admin or ?page=admin
   useEffect(() => {
@@ -114,14 +112,6 @@ const AppContent: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#0b0c10] bg-gaming-tactical text-[#e0e2ec] flex flex-col font-['Cairo',sans-serif] selection:bg-red-600 selection:text-white">
-      {/* 2.5s Luxury Splash Screen on site open */}
-      {showSplash && (
-        <SplashScreen
-          duration={2500}
-          onComplete={() => setShowSplash(false)}
-        />
-      )}
-
       {/* Navbar */}
       <Navbar />
 

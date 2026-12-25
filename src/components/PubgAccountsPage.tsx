@@ -13,7 +13,6 @@ import {
   Flame, 
   ShoppingBag,
   Gamepad2,
-  ExternalLink,
   Target,
   Car,
   Link2,
@@ -26,13 +25,12 @@ export const PubgAccountsPage: React.FC = () => {
     pubgAccounts, 
     setSelectedAccountForBuy, 
     setPreviewVideoUrl,
-    settings
+    setIsSellAccountOpen
   } = useStore();
 
-  const handleOpenGoogleForm = () => {
+  const handleOpenSellForm = () => {
     soundEngine.playButtonClick();
-    const formUrl = settings.googleFormUrl || 'https://forms.gle/LCS6CgXUWciHH21k8';
-    window.open(formUrl, '_blank');
+    setIsSellAccountOpen(true);
   };
 
   // Filter accounts displayed on the site (displayOnSite = 'نعم' / approved)
@@ -61,7 +59,7 @@ export const PubgAccountsPage: React.FC = () => {
           </p>
         </div>
 
-        {/* Sell Your Account Banner - Redirects directly to Google Form */}
+        {/* Sell Your Account Banner - Opens the on-site submission form */}
         <div className="mb-10 max-w-3xl mx-auto">
           <div className="bg-[#151824] border border-white/10 hover:border-red-500/30 rounded-3xl p-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-center sm:text-right shadow-xl">
             <div className="flex items-center gap-4">
@@ -73,18 +71,18 @@ export const PubgAccountsPage: React.FC = () => {
                   تريد بيع حسابك؟
                 </h3>
                 <p className="text-slate-400 text-xs">
-                  اضغط لتعبئة نموذج بيع الحساب وسيتم مراجعة حسابك وفحصه واعتماده للعرض بالمتجر
+                  أدخل بيانات الحساب هنا. ستراجع الإدارة الطلب قبل عرضه في المتجر.
                 </p>
               </div>
             </div>
 
             <button
-              id="open-sell-account-google-form-btn"
-              onClick={handleOpenGoogleForm}
+              id="open-sell-account-form-btn"
+              onClick={handleOpenSellForm}
               className="w-full sm:w-auto px-6 py-3 bg-red-600 hover:bg-red-500 active:scale-95 text-white rounded-2xl font-bold text-xs sm:text-sm shadow-lg shadow-red-950/60 transition-all flex items-center justify-center gap-2 flex-shrink-0"
             >
               <span>اعرض حسابك للبيع</span>
-              <ExternalLink className="w-4 h-4" />
+              <Plus className="w-4 h-4" />
             </button>
           </div>
         </div>
@@ -97,14 +95,14 @@ export const PubgAccountsPage: React.FC = () => {
             </div>
             <h3 className="text-lg font-bold text-white mb-2">لا توجد حسابات معروضة حالياً</h3>
             <p className="text-slate-400 text-xs leading-relaxed mb-6">
-              كن أول من يعرض حسابه للبيع في المتجر! املأ نموذج عرض الحساب وسيتم إضافته ومراجعته واعتماده للعرض فوراً.
+              كن أول من يعرض حسابه للبيع. أرسل البيانات من النموذج داخل الموقع، وستراجعها الإدارة قبل إظهارها.
             </p>
             <button
-              onClick={handleOpenGoogleForm}
+              onClick={handleOpenSellForm}
               className="px-6 py-3 bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 text-white rounded-2xl text-xs font-bold shadow-lg transition-all flex items-center justify-center gap-2 mx-auto"
             >
               <span>+ اعرض حسابك للبيع الآن</span>
-              <ExternalLink className="w-4 h-4" />
+              <Plus className="w-4 h-4" />
             </button>
           </div>
         ) : (
