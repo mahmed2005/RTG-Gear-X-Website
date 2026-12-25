@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { StoreProvider, useStore } from './context/StoreContext';
 import { Navbar } from './components/Navbar';
@@ -12,30 +12,39 @@ import {
   BestSellingSection,
   UcHighlightBanner,
 } from './components/HomepageSections';
-import { ProductsPage } from './components/ProductsPage';
-import { ProductDetailsPage } from './components/ProductDetailsPage';
-import { PubgAccountsPage } from './components/PubgAccountsPage';
-import { PubgUcPage } from './components/PubgUcPage';
-import { DeliveryRatesPage } from './components/DeliveryRatesPage';
-import { ContactPage } from './components/ContactPage';
-import { AdminDashboard } from './components/AdminDashboard';
+const ProductsPage = lazy(() => import('./components/ProductsPage').then((module) => ({ default: module.ProductsPage })));
+const ProductDetailsPage = lazy(() => import('./components/ProductDetailsPage').then((module) => ({ default: module.ProductDetailsPage })));
+const PubgAccountsPage = lazy(() => import('./components/PubgAccountsPage').then((module) => ({ default: module.PubgAccountsPage })));
+const PubgUcPage = lazy(() => import('./components/PubgUcPage').then((module) => ({ default: module.PubgUcPage })));
+const DeliveryRatesPage = lazy(() => import('./components/DeliveryRatesPage').then((module) => ({ default: module.DeliveryRatesPage })));
+const ContactPage = lazy(() => import('./components/ContactPage').then((module) => ({ default: module.ContactPage })));
+const AdminDashboard = lazy(() => import('./components/AdminDashboard').then((module) => ({ default: module.AdminDashboard })));
 import { AdminLogin } from './components/AdminLogin';
-import { CartDrawer } from './components/CartDrawer';
-import { CheckoutModal } from './components/CheckoutModal';
-import { PubgUcModal } from './components/PubgUcModal';
-import { PubgAccountModal } from './components/PubgAccountModal';
-import { SellAccountModal } from './components/SellAccountModal';
-import { VideoPreviewModal } from './components/VideoPreviewModal';
+const CartDrawer = lazy(() => import('./components/CartDrawer').then((module) => ({ default: module.CartDrawer })));
+const CheckoutModal = lazy(() => import('./components/CheckoutModal').then((module) => ({ default: module.CheckoutModal })));
+const PubgUcModal = lazy(() => import('./components/PubgUcModal').then((module) => ({ default: module.PubgUcModal })));
+const PubgAccountModal = lazy(() => import('./components/PubgAccountModal').then((module) => ({ default: module.PubgAccountModal })));
+const SellAccountModal = lazy(() => import('./components/SellAccountModal').then((module) => ({ default: module.SellAccountModal })));
+const VideoPreviewModal = lazy(() => import('./components/VideoPreviewModal').then((module) => ({ default: module.VideoPreviewModal })));
+import { SplashScreen } from './components/SplashScreen';
 import { Footer } from './components/Footer';
 import { DEFAULT_HOMEPAGE_CONFIG } from './data/initialData';
 import { HomepageSectionKey } from './types';
 import { getAdminToken } from './utils/adminAuth';
 
 const AppContent: React.FC = () => {
+  const [showSplash, setShowSplash] = useState(true);
   const {
     currentPage,
     setCurrentPage,
+    shouldRestoreProductScroll,
     settings,
+    isCartOpen,
+    isCheckoutOpen,
+    selectedUcPackage,
+    selectedAccountForBuy,
+    isSellAccountOpen,
+    previewVideoUrl,
     isAdminAuthenticated,
     logoutAdmin,
     refreshAdminAuthStatus,
@@ -77,6 +86,7 @@ const AppContent: React.FC = () => {
 
   // Scroll to top smoothly on page change
   useEffect(() => {
+    if (currentPage === 'products' && shouldRestoreProductScroll) return;
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [currentPage]);
 
@@ -116,15 +126,16 @@ const AppContent: React.FC = () => {
 
       {/* Main Content Pages with Smooth Motion Transition */}
       <main className="flex-1">
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={currentPage}
-            initial={{ opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
-            className="w-full"
-          >
+        <Suspense fallback={<div className="min-h-[50vh]" aria-hidden="true" />}>
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={currentPage}
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+              className="w-full"
+            >
             {currentPage === 'home' && (
               <>
                 {sectionOrder.map((secKey) => renderHomepageSection(secKey))}
@@ -147,20 +158,24 @@ const AppContent: React.FC = () => {
                 />
               )
             )}
-          </motion.div>
-        </AnimatePresence>
+            </motion.div>
+          </AnimatePresence>
+        </Suspense>
       </main>
 
       {/* Footer */}
       <Footer />
 
       {/* Global Drawers & Modals */}
-      <CartDrawer />
-      <CheckoutModal />
-      <PubgUcModal />
-      <PubgAccountModal />
-      <SellAccountModal />
-      <VideoPreviewModal />
+      <Suspense fallback={null}>
+        {isCartOpen && <CartDrawer />}
+        {isCheckoutOpen && <CheckoutModal />}
+        {selectedUcPackage && <PubgUcModal />}
+        {selectedAccountForBuy && <PubgAccountModal />}
+        {isSellAccountOpen && <SellAccountModal />}
+        {previewVideoUrl && <VideoPreviewModal />}
+      </Suspense>
+      {showSplash && <SplashScreen duration={5000} onComplete={() => setShowSplash(false)} />}
     </div>
   );
 };

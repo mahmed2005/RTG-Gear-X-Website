@@ -198,19 +198,24 @@ function doPost(e) {
       var sub = payload.data || payload;
       var videoFinalUrl = sub.videoUrl || '';
 
-      if (sub.videoFileBase64 && sub.videoFileBase64.length > 20) {
+      if (sub.videoFileBase64 && sub.videoFileBase64.length <= 20) {
+        return createJsonResponse({ status: 'error', code: 'VIDEO_UPLOAD_REQUIRED', message: 'تعذر قراءة فيديو الحساب. اختر الملف من جديد ثم أعد المحاولة.' });
+      }
+      if (sub.videoFileBase64) {
         try {
           var uploadRes = saveFileToGoogleDrive(
             sub.videoFileBase64,
             sub.videoFileName || ('pubg_video_' + (sub.accountName || 'acc') + '_' + new Date().getTime() + '.mp4'),
             sub.videoMimeType || 'video/mp4'
           );
-          if (uploadRes && uploadRes.previewUrl) {
-            videoFinalUrl = uploadRes.previewUrl;
-          }
+          if (!uploadRes || !uploadRes.previewUrl || !uploadRes.fileId) throw new Error('لم يرجع التخزين رابطاً صالحاً');
+          videoFinalUrl = uploadRes.previewUrl;
         } catch (vErr) {
           Logger.log('Video upload error: ' + vErr);
+          return createJsonResponse({ status: 'error', code: 'VIDEO_UPLOAD_FAILED', message: 'تعذر حفظ فيديو الحساب. لم يُرسل الطلب؛ أعد المحاولة بملف أصغر لا يتجاوز 35 ميجابايت و40 ثانية.' });
         }
+      } else if (/^\s*\[فيديو مرفوع:/i.test(String(videoFinalUrl))) {
+        return createJsonResponse({ status: 'error', code: 'VIDEO_UPLOAD_REQUIRED', message: 'تعذر حفظ فيديو الحساب. اختر الملف من جديد ثم أعد المحاولة.' });
       }
 
       var accSheet = findSheet(ss, ['حسابات ببجي', 'حسابات ببجى', 'حسابات PUBG', 'PUBG', 'pubg']) || ss.getSheetByName('حسابات ببجي');
@@ -234,7 +239,7 @@ function doPost(e) {
       rowToInsert[11] = sub.salePrice || sub.price || '0';                         // 12. السعر
       rowToInsert[12] = sub.sellerPhone || sub.phone || '';                        // 13. رقم الهاتف
       rowToInsert[13] = sub.transferPhone || '';                                   // 14. رقم الهاتف المحول منه 5 دينار
-      rowToInsert[14] = videoFinalUrl;                                             // 15. فيديو للحساب
+      rowToInsert[pColsSubmit.video] = videoFinalUrl;                              // فيديو الحساب حسب عنوان العمود
       rowToInsert[15] = '5';                                                       // 16. تقييم للموقع بكل صدق
       if (pColsSubmit.dispCol >= 19) {
         rowToInsert[16] = '5';                                                     // 17. تقييم للموقع (متكررة)
@@ -330,7 +335,7 @@ function doPost(e) {
       var aDataUp = sheetAUp.getDataRange().getValues();
       var aFoundRow = findPubgRowIndex(sheetAUp, payload, aDataUp, colsUp);
 
-      var videoFinal = upAcc.videoUrl !== undefined ? upAcc.videoUrl : (aFoundRow > 0 ? aDataUp[aFoundRow - 1][14] : '');
+      var videoFinal = upAcc.videoUrl !== undefined ? upAcc.videoUrl : (aFoundRow > 0 ? aDataUp[aFoundRow - 1][colsUp.video] : '');
 
       var qAvailVal = 'نعم';
       if (upAcc.isAvailable !== undefined) {
@@ -394,7 +399,7 @@ function doPost(e) {
         newAppendRow[11] = upAcc.salePrice || upAcc.price || '0';
         newAppendRow[12] = upAcc.sellerPhone || upAcc.phone || '';
         newAppendRow[13] = upAcc.transferPhone || '';
-        newAppendRow[14] = videoFinal;
+        newAppendRow[colsUp.video] = videoFinal;
         newAppendRow[15] = '5';
         if (colsUp.dispCol >= 19) {
           newAppendRow[16] = '5';
@@ -702,6 +707,9 @@ function doPost(e) {
           updatesMap.homepageConfig = JSON.stringify(setObj.homepage);
         } else if (typeof setObj.homepageConfig === 'string' && setObj.homepageConfig.trim()) {
           updatesMap.homepageConfig = setObj.homepageConfig.trim();
+        }
+        if (Array.isArray(setObj.pubgFormLabels)) {
+          updatesMap.pubgFormLabels = JSON.stringify(setObj.pubgFormLabels.slice(0, 14));
         }
         upsertStoreSettingsKeys(setSheet, updatesMap);
       }
@@ -1374,7 +1382,7 @@ function getAllStoreData(ss, includeOrders) {
         var isApproved = (displayFlag === 'نعم' || displayFlag.toLowerCase() === 'yes' || displayFlag === 'true');
         
         // البحث بمرونة فائقة عن رابط الفيديو في أي عمود
-        var foundVideo = String(a[14] || '').trim();
+        var foundVideo = String(a[pCols.video] || '').trim();
         if (!foundVideo || (foundVideo.indexOf('http') === -1 && foundVideo.indexOf('drive') === -1)) {
           for (var colIdx = 0; colIdx < a.length; colIdx++) {
             var cellVal = String(a[colIdx] || '').trim();
@@ -1527,6 +1535,10 @@ function getAllStoreData(ss, includeOrders) {
             settings.homepage = JSON.parse(val);
           } catch (hpErr) {}
           settings[key] = val;
+        } else if (key === 'pubgFormLabels' && val) {
+          try {
+            settings.pubgFormLabels = JSON.parse(val);
+          } catch (labelsErr) {}
         } else if (val) {
           settings[key] = val;
         }

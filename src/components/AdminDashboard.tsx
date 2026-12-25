@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { useStore } from '../context/StoreContext';
 import { Product, PubgAccount, UcPackage, Category, CategoryItem, CategoryStatus, SimilarCategoryGroup } from '../types';
-import { AppsScriptService, AppsScriptConfig, GOOGLE_APPS_SCRIPT_TEMPLATE } from '../services/appsScript';
+import { AppsScriptService, AppsScriptConfig } from '../services/appsScript';
+import { GOOGLE_APPS_SCRIPT_TEMPLATE } from '../services/appsScriptTemplate';
 import { DeliveryRatesAdmin } from './DeliveryRatesAdmin';
 import { AdminOrdersTab } from './AdminOrdersTab';
 import { AdminHomepageCmsTab } from './AdminHomepageCmsTab';
 import { compressImage } from '../utils/imageCompressor';
 import { getAdminAuthHeaders } from '../utils/adminAuth';
+import { DEFAULT_PUBG_FORM_LABELS } from '../data/initialData';
 import { 
   Gamepad2, 
   UserCheck, 
@@ -221,9 +223,25 @@ export const AdminDashboard: React.FC = () => {
     transferPhone: '0912345678',
     videoUrl: '',
   });
+  const [pubgFormLabelsDraft, setPubgFormLabelsDraft] = useState<string[]>(() =>
+    Array.isArray(settings.pubgFormLabels) && settings.pubgFormLabels.length === 14
+      ? [...settings.pubgFormLabels]
+      : [...DEFAULT_PUBG_FORM_LABELS]
+  );
+  const [isSavingPubgFormLabels, setIsSavingPubgFormLabels] = useState(false);
+  const [isEditingPubgFormLabels, setIsEditingPubgFormLabels] = useState(false);
+  const pubgFormLabels = Array.isArray(settings.pubgFormLabels) && settings.pubgFormLabels.length === 14
+    ? settings.pubgFormLabels
+    : DEFAULT_PUBG_FORM_LABELS;
   const [manualAccountVideo, setManualAccountVideo] = useState<File | null>(null);
   const [manualAccountVideoBase64, setManualAccountVideoBase64] = useState('');
   const [isManualAccountVideoProcessing, setIsManualAccountVideoProcessing] = useState(false);
+
+  useEffect(() => {
+    if (Array.isArray(settings.pubgFormLabels) && settings.pubgFormLabels.length === 14) {
+      setPubgFormLabelsDraft([...settings.pubgFormLabels]);
+    }
+  }, [settings.pubgFormLabels]);
 
   // UC Packages Tab State
   const [isAddingUc, setIsAddingUc] = useState(false);
@@ -253,6 +271,24 @@ export const AdminDashboard: React.FC = () => {
   const showToast = (type: 'success' | 'error', text: string) => {
     setToastMsg({ type, text });
     setTimeout(() => setToastMsg(null), 5000);
+  };
+
+  const handleSavePubgFormLabels = async () => {
+    const labels = pubgFormLabelsDraft.map((label) => label.trim());
+    if (labels.length !== 14 || labels.some((label) => !label)) {
+      showToast('error', 'أكمل أسماء الحقول الأربعة عشر قبل الحفظ.');
+      return;
+    }
+    setIsSavingPubgFormLabels(true);
+    try {
+      const saved = await updateSettings({ pubgFormLabels: labels });
+      if (!saved) throw new Error('تعذر حفظ الإعدادات. تحقق من الاتصال ثم حاول مرة أخرى.');
+      showToast('success', 'تم حفظ أسماء الحقول.');
+    } catch (error: any) {
+      showToast('error', error?.message || 'تعذر حفظ أسماء الحقول.');
+    } finally {
+      setIsSavingPubgFormLabels(false);
+    }
   };
 
   // AI Description Generator Handler
@@ -803,7 +839,7 @@ export const AdminDashboard: React.FC = () => {
         videoFileName: manualAccountVideo?.name,
         videoMimeType: manualAccountVideo?.type,
       });
-      if (!saved) throw new Error('لم يتم حفظ الحساب في Google Sheets. تحقق من اتصال Apps Script.');
+      if (!saved.success) throw new Error(saved.message || 'تعذر حفظ الحساب. تحقق من الاتصال ثم حاول مرة أخرى.');
       await refreshFromAppsScript();
       await togglePubgDisplay(newAcc.id, 'نعم');
       setIsAddingAccount(false);
@@ -1328,6 +1364,13 @@ export const AdminDashboard: React.FC = () => {
 
               <div className="flex items-center gap-2 self-end sm:self-auto">
                 <button
+                  onClick={() => setIsEditingPubgFormLabels((open) => !open)}
+                  className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-200 text-xs font-bold flex items-center gap-1.5 border border-white/10"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>{isEditingPubgFormLabels ? 'إغلاق إعدادات الحقول' : 'إعدادات حقول الحسابات'}</span>
+                </button>
+                <button
                   onClick={() => setIsAddingAccount(!isAddingAccount)}
                   className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold flex items-center gap-1.5"
                 >
@@ -1336,6 +1379,38 @@ export const AdminDashboard: React.FC = () => {
                 </button>
               </div>
             </div>
+
+            {isEditingPubgFormLabels && (
+              <section className="bg-[#151824] border border-white/10 rounded-3xl p-5 sm:p-6 space-y-4">
+                <div>
+                  <h3 className="text-sm font-black text-white">تعديل أسماء حقول نموذج عرض الحساب</h3>
+                  <p className="text-xs text-slate-400 mt-1">تظهر هذه الأسماء للزائر في نموذج البيع. اتركها قصيرة وواضحة.</p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {pubgFormLabelsDraft.map((label, index) => (
+                    <label key={index} className="block text-xs font-bold text-slate-300">
+                      الحقل {index + 1}
+                      <input
+                        value={label}
+                        onChange={(event) => setPubgFormLabelsDraft((previous) => previous.map((value, i) => i === index ? event.target.value : value))}
+                        className="mt-1.5 w-full px-3 py-2.5 rounded-xl bg-[#0e1017] border border-white/10 text-white text-xs focus:border-red-500 focus:outline-none"
+                      />
+                    </label>
+                  ))}
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleSavePubgFormLabels}
+                    disabled={isSavingPubgFormLabels}
+                    className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold flex items-center gap-2 disabled:opacity-50"
+                  >
+                    {isSavingPubgFormLabels ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                    حفظ أسماء الحقول
+                  </button>
+                </div>
+              </section>
+            )}
 
             {/* Add Account Manually Form */}
             {isAddingAccount && (
@@ -1346,7 +1421,7 @@ export const AdminDashboard: React.FC = () => {
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
-                    <label className="block text-xs font-bold text-slate-300 mb-1.5">اسم المالك</label>
+                    <label className="block text-xs font-bold text-slate-300 mb-1.5">{pubgFormLabels[0]}</label>
                     <input
                       type="text"
                       value={accountForm.ownerName}
@@ -1357,7 +1432,7 @@ export const AdminDashboard: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-300 mb-1.5">اسم الحساب في اللعبة *</label>
+                    <label className="block text-xs font-bold text-slate-300 mb-1.5">{pubgFormLabels[1]} *</label>
                     <input
                       type="text"
                       required
@@ -1369,7 +1444,7 @@ export const AdminDashboard: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-300 mb-1.5">مستوى الحساب (Level)</label>
+                    <label className="block text-xs font-bold text-slate-300 mb-1.5">{pubgFormLabels[2]}</label>
                     <input
                       type="text"
                       value={accountForm.accountLevel}
@@ -1380,7 +1455,7 @@ export const AdminDashboard: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-300 mb-1.5">عدد الميثكات</label>
+                    <label className="block text-xs font-bold text-slate-300 mb-1.5">{pubgFormLabels[3]}</label>
                     <input
                       type="text"
                       value={accountForm.mythicsCount}
@@ -1391,7 +1466,7 @@ export const AdminDashboard: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-300 mb-1.5">الأسلحة المطورة</label>
+                    <label className="block text-xs font-bold text-slate-300 mb-1.5">{pubgFormLabels[6]}</label>
                     <input
                       type="text"
                       value={accountForm.upgradableWeapons}
@@ -1402,7 +1477,7 @@ export const AdminDashboard: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-300 mb-1.5">الأسلحة المطورة ماكس</label>
+                    <label className="block text-xs font-bold text-slate-300 mb-1.5">{pubgFormLabels[7]}</label>
                     <input
                       type="text"
                       value={accountForm.maxedWeapons}
@@ -1413,7 +1488,7 @@ export const AdminDashboard: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-300 mb-1.5">عدد سكنات السيارات</label>
+                    <label className="block text-xs font-bold text-slate-300 mb-1.5">{pubgFormLabels[8]}</label>
                     <input
                       type="text"
                       value={accountForm.carsCount}
@@ -1424,7 +1499,7 @@ export const AdminDashboard: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-300 mb-1.5">خدمات الربط</label>
+                    <label className="block text-xs font-bold text-slate-300 mb-1.5">{pubgFormLabels[10]}</label>
                     <input
                       type="text"
                       value={accountForm.linkedServices}
@@ -1435,7 +1510,7 @@ export const AdminDashboard: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-300 mb-1.5">سعر البيع المطلوب (د.ل) *</label>
+                    <label className="block text-xs font-bold text-slate-300 mb-1.5">{pubgFormLabels[11]} *</label>
                     <input
                       type="text"
                       required
@@ -1447,7 +1522,7 @@ export const AdminDashboard: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-300 mb-1.5">رقم هاتف البائع *</label>
+                    <label className="block text-xs font-bold text-slate-300 mb-1.5">{pubgFormLabels[12]} *</label>
                     <input
                       type="text"
                       required
@@ -1459,7 +1534,7 @@ export const AdminDashboard: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-300 mb-1.5">الرقم المحول منه 5 دينار</label>
+                    <label className="block text-xs font-bold text-slate-300 mb-1.5">{pubgFormLabels[13]}</label>
                     <input
                       type="text"
                       value={accountForm.transferPhone}

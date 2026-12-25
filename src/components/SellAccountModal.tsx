@@ -14,9 +14,13 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { PubgSellSubmission } from '../types';
+import { DEFAULT_PUBG_FORM_LABELS } from '../data/initialData';
 
 export const SellAccountModal: React.FC = () => {
   const { isSellAccountOpen, setIsSellAccountOpen, submitSellAccount, settings } = useStore();
+  const formLabels = Array.isArray(settings.pubgFormLabels) && settings.pubgFormLabels.length === 14
+    ? settings.pubgFormLabels
+    : DEFAULT_PUBG_FORM_LABELS;
 
   // 17 Form Fields
   const [ownerName, setOwnerName] = useState(''); // 1
@@ -59,7 +63,7 @@ export const SellAccountModal: React.FC = () => {
     }
 
     if (file.size > 35 * 1024 * 1024) {
-      alert('حجم الفيديو كبير جداً. الحد العملي للرفع عبر Google Apps Script هو 35 ميجابايت، ومدة الفيديو يجب أن تكون أقل من 40 ثانية.');
+      alert('حجم الفيديو أكبر من الحد المسموح. الحد الأقصى 35 ميجابايت و40 ثانية.');
       e.target.value = '';
       return;
     }
@@ -117,6 +121,17 @@ export const SellAccountModal: React.FC = () => {
     }
   };
 
+  const resetForm = () => {
+    setOwnerName(''); setAccountName(''); setAccountLevel(''); setMythicsCount('');
+    setApartmentLevel(''); setGoldCount(''); setUpgradableWeapons(''); setMaxedWeapons('');
+    setCarsCount(''); setHashtagsCount(''); setLinkedServices(''); setSalePrice('');
+    setSellerPhone(''); setTransferPhone(''); setSiteRating('5'); setIsAgreed(false);
+    setFallbackVideoUrl(''); setVideoFile(null); setVideoBase64('');
+    if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
+    setVideoPreviewUrl('');
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const requiredDetails = [
@@ -158,7 +173,7 @@ export const SellAccountModal: React.FC = () => {
         sellerPhone: sellerPhone.trim(),
         transferPhone: transferPhone.trim(),
         storeReceivePhone: storeReceivePhone,
-        videoUrl: fallbackVideoUrl.trim() || (videoFile ? `[فيديو مرفوع: ${videoFile.name}]` : ''),
+        videoUrl: fallbackVideoUrl.trim(),
         videoFileBase64: videoBase64,
         videoFileName: videoFile?.name,
         videoMimeType: videoFile?.type,
@@ -172,11 +187,14 @@ export const SellAccountModal: React.FC = () => {
       if (!confirmed) return;
 
       const saved = await submitSellAccount(submission);
-      if (!saved) {
-        alert('لم يتم حفظ الطلب في Google Sheets. لم يتم إرسال رسالة واتساب. تحقق من اتصال Apps Script ثم حاول مجددًا.');
+      if (!saved.success) {
+        alert(saved.message || 'تعذر إرسال الطلب. تأكد من الاتصال ثم حاول مرة أخرى.');
       } else {
+        resetForm();
         alert('تم حفظ طلب عرض الحساب. أرسل رسالة واتساب لتأكيد الطلب وإرفاق إثبات تحويل رسوم 5 د.ل. سيظهر الحساب بعد موافقة الإدارة.');
       }
+    } catch {
+      alert('تعذر إرسال الطلب الآن. بقيت بياناتك محفوظة في النموذج؛ حاول مرة أخرى بعد قليل.');
     } finally {
       setIsSubmitting(false);
     }
@@ -193,6 +211,15 @@ export const SellAccountModal: React.FC = () => {
 
       {/* Dialog Box */}
       <div className="relative w-full max-w-2xl bg-[#12141e] border border-white/10 rounded-3xl shadow-2xl overflow-hidden z-10 my-6 text-right">
+        {isSubmitting && (
+          <div className="absolute inset-0 z-40 bg-[#090a10]/90 backdrop-blur-sm flex flex-col items-center justify-center gap-4 text-center p-8">
+            <Loader2 className="w-10 h-10 text-red-500 animate-spin" />
+            <div>
+              <p className="text-base font-black text-white">جارٍ تسجيل الحساب...</p>
+              <p className="text-xs text-slate-300 mt-2">قد يستغرق رفع الفيديو لحظات. يرجى إبقاء الصفحة مفتوحة.</p>
+            </div>
+          </div>
+        )}
         {/* Header */}
         <div className="relative p-5 sm:p-6 bg-gradient-to-b from-red-600/20 via-transparent to-transparent border-b border-white/5 flex items-center justify-between">
           <button
@@ -211,7 +238,7 @@ export const SellAccountModal: React.FC = () => {
                 <Sparkles className="w-5 h-5 text-red-500" />
               </h2>
               <p className="text-slate-400 text-xs mt-0.5">
-                املأ بياناتك كاملة وسيتم تسجيل حسابك في Google Sheets واعتماده للعرض
+                أكمل البيانات بدقة، ثم تراجع الإدارة الطلب قبل عرضه للبيع
               </p>
             </div>
             <div className="w-12 h-12 rounded-2xl bg-red-600/20 border border-red-500/30 flex items-center justify-center text-red-500 flex-shrink-0">
@@ -235,7 +262,7 @@ export const SellAccountModal: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1">
-                1. اسم المالك (الاسم الثلاثي) <span className="text-red-500">*</span>
+                1. {formLabels[0]} <span className="text-red-500">*</span>
               </label>
               <input
                 type="text"
@@ -249,7 +276,7 @@ export const SellAccountModal: React.FC = () => {
 
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1">
-                2. اسم الحساب المراد بيعه (In-Game Name) <span className="text-red-500">*</span>
+                2. {formLabels[1]} <span className="text-red-500">*</span>
               </label>
               <input
                 type="text"
@@ -266,7 +293,7 @@ export const SellAccountModal: React.FC = () => {
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1">
-                3. مستوى الحساب <span className="text-red-500">*</span>
+                3. {formLabels[2]} <span className="text-red-500">*</span>
               </label>
               <input
                 type="text"
@@ -280,7 +307,7 @@ export const SellAccountModal: React.FC = () => {
 
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1">
-                4. عدد المثكات <span className="text-red-500">*</span>
+                4. {formLabels[3]} <span className="text-red-500">*</span>
               </label>
               <input
                 type="text"
@@ -294,7 +321,7 @@ export const SellAccountModal: React.FC = () => {
 
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1">
-                5. مستوى السكي
+                5. {formLabels[4]}
               </label>
               <input
                 type="text"
@@ -308,7 +335,7 @@ export const SellAccountModal: React.FC = () => {
 
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1">
-                6. مقاييس الذهب / ميثيك ذهبي
+                6. {formLabels[5]}
               </label>
               <input
                 type="text"
@@ -325,7 +352,7 @@ export const SellAccountModal: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1">
-                7. الأسلحة قيد التطوير
+                7. {formLabels[6]}
               </label>
               <input
                 type="text"
@@ -339,7 +366,7 @@ export const SellAccountModal: React.FC = () => {
 
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1">
-                8. الأسلحة المطورة ماكس
+                8. {formLabels[7]}
               </label>
               <input
                 type="text"
@@ -353,7 +380,7 @@ export const SellAccountModal: React.FC = () => {
 
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1">
-                9. تلوينات السيارات
+                9. {formLabels[8]}
               </label>
               <input
                 type="text"
@@ -367,7 +394,7 @@ export const SellAccountModal: React.FC = () => {
 
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1">
-                10. الهاشتاجات والألقاب
+                10. {formLabels[9]}
               </label>
               <input
                 type="text"
@@ -384,7 +411,7 @@ export const SellAccountModal: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1">
-                11. خدمات الربط (هاتف، فيسبوك، جيميل، آي كلاود، X) <span className="text-red-500">*</span>
+                11. {formLabels[10]} <span className="text-red-500">*</span>
               </label>
               <input
                 type="text"
@@ -398,7 +425,7 @@ export const SellAccountModal: React.FC = () => {
 
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1">
-                12. سعر بيع الحساب (دينار ليبي) <span className="text-red-500">*</span>
+                12. {formLabels[11]} <span className="text-red-500">*</span>
               </label>
               <input
                 type="number"
@@ -415,7 +442,7 @@ export const SellAccountModal: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1">
-                13. رقم هاتف البائع <span className="text-red-500">*</span>
+                13. {formLabels[12]} <span className="text-red-500">*</span>
               </label>
               <input
                 type="tel"
@@ -429,7 +456,7 @@ export const SellAccountModal: React.FC = () => {
 
             <div>
               <label className="block text-xs font-bold text-amber-300 mb-1">
-                14. الرقم المحول منه الـ 5 دينار <span className="text-red-500">*</span>
+                14. {formLabels[13]} <span className="text-red-500">*</span>
               </label>
               <input
                 type="tel"
@@ -486,7 +513,7 @@ export const SellAccountModal: React.FC = () => {
                     اضغط لاختيار فيديو الحساب من جهازك مباشرة
                   </span>
                   <span className="text-[10px] text-slate-500">
-                    سيتم حفظ الفيديو تلقائياً في Google Drive المرتبط بجدول Google Sheets
+                    سيُرفق الفيديو بطلبك ليتمكن الفريق من مراجعته
                   </span>
                 </button>
               ) : (
@@ -514,10 +541,10 @@ export const SellAccountModal: React.FC = () => {
               )}
             </div>
 
-            {/* Fallback URL if user prefers to paste Google Drive / YouTube link */}
+            {/* Fallback URL for an externally hosted video */}
             <div className="pt-2 border-t border-white/5">
               <label className="block text-[11px] text-slate-400 mb-1">
-                أو يمكنك وضع رابط مباشر للفيديو (Google Drive / YouTube):
+                أو يمكنك وضع رابط مباشر للفيديو:
               </label>
               <input
                 type="url"
@@ -561,7 +588,7 @@ export const SellAccountModal: React.FC = () => {
                 className="mt-1 w-4 h-4 rounded accent-red-600"
               />
               <span className="leading-relaxed">
-                <strong>18. التعهد والموافقة:</strong> أتعهد بأن جميع بيانات الحساب المذكورة صحيحة وبأني قمت بتحويل رسوم العرض (5 دينار)، وأعلم أنه سيتم تسجيل الحساب في Google Sheets ومراجعته من قبل الإدارة لتغيير الحالة إلى (<strong>نعم</strong>) ليظهر على الموقع.
+                <strong>18. التعهد والموافقة:</strong> أتعهد بصحة بيانات الحساب وتحويل رسوم العرض (5 دينار)، وأعلم أن الحساب سيبقى مخفياً حتى تراجعه الإدارة وتوافق على عرضه.
               </span>
             </label>
           </div>
@@ -577,7 +604,7 @@ export const SellAccountModal: React.FC = () => {
               {isSubmitting || isProcessingVideo ? (
                 <>
                   <Loader2 className="w-5 h-5 animate-spin" />
-                  <span>جاري تسجيل الحساب في Google Sheets...</span>
+                  <span>جارٍ تسجيل الحساب...</span>
                 </>
               ) : (
                 <>

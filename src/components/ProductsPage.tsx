@@ -1,12 +1,16 @@
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useState } from 'react';
 import { useStore } from '../context/StoreContext';
 import { ProductCard } from './ProductCard';
 import { Category } from '../types';
 import { Search, SlidersHorizontal, PackageX } from 'lucide-react';
 
 export const ProductsPage: React.FC = () => {
-  const { products, selectedCategory, setSelectedCategory, categories, categoryItems, isDataLoading } = useStore();
+  const { products, selectedCategory, setSelectedCategory, categories, categoryItems, isDataLoading, restoreProductListScroll } = useStore();
   const [searchQuery, setSearchQuery] = useState('');
+
+  useLayoutEffect(() => {
+    restoreProductListScroll();
+  }, [restoreProductListScroll]);
 
   const activeCategoryNames = categoryItems && categoryItems.length > 0
     ? ['الكل', ...categoryItems

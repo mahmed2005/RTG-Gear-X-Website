@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useStore } from '../context/StoreContext';
 import { GoogleSheetsService, GoogleSheetsConfig } from '../services/googleSheets';
-import { AppsScriptService, AppsScriptConfig, GOOGLE_APPS_SCRIPT_TEMPLATE } from '../services/appsScript';
+import { AppsScriptService, AppsScriptConfig } from '../services/appsScript';
+import { GOOGLE_APPS_SCRIPT_TEMPLATE } from '../services/appsScriptTemplate';
 import { getAdminAuthHeaders } from '../utils/adminAuth';
 import { 
   FileSpreadsheet, 

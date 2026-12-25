@@ -26,6 +26,7 @@ export const ProductDetailsPage: React.FC = () => {
     selectedProduct, 
     products, 
     setCurrentPage, 
+    returnToProducts,
     addToCart, 
     openProductDetails,
     deliveryRates,
@@ -112,7 +113,7 @@ export const ProductDetailsPage: React.FC = () => {
             </button>
             <span>/</span>
             <button
-              onClick={() => setCurrentPage('products')}
+              onClick={returnToProducts}
               className="hover:text-white transition-colors"
             >
               متجر المعدات
@@ -125,7 +126,7 @@ export const ProductDetailsPage: React.FC = () => {
 
           <button
             id="back-to-products-btn"
-            onClick={() => setCurrentPage('products')}
+            onClick={returnToProducts}
             className="px-4 py-2 bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white rounded-xl text-xs font-bold flex items-center gap-2 transition-all border border-white/5"
           >
             <ArrowRight className="w-4 h-4" />
@@ -401,7 +402,7 @@ export const ProductDetailsPage: React.FC = () => {
                 <span>منتجات ذات صلة متوفرة</span>
               </h3>
               <button
-                onClick={() => setCurrentPage('products')}
+                onClick={returnToProducts}
                 className="text-xs text-red-400 hover:text-red-300 font-bold flex items-center gap-1"
               >
                 <span>تصفح الكل</span>

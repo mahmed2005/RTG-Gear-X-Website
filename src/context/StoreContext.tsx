@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { Product, PubgAccount, UcPackage, CartItem, Order, StoreSettings, LibyanCity, PubgSellSubmission, DeliveryCityRate, CategoryItem, CategoryStatus, SimilarCategoryGroup, HomepageConfig, AdminAuthStatus } from '../types';
 import { GoogleSheetsService } from '../services/googleSheets';
-import { AppsScriptService } from '../services/appsScript';
+import { AppsScriptService, PubgAccountSubmitResult } from '../services/appsScript';
 import { ALL_DELIVERY_RATES } from '../data/deliveryData';
 import { safeStorage } from '../utils/safeStorage';
 import {
@@ -32,6 +32,9 @@ interface StoreContextType {
   selectedProduct: Product | null;
   setSelectedProduct: (product: Product | null) => void;
   openProductDetails: (product: Product) => void;
+  returnToProducts: () => void;
+  restoreProductListScroll: () => void;
+  shouldRestoreProductScroll: boolean;
   
   // Data
   products: Product[];
@@ -89,7 +92,7 @@ interface StoreContextType {
     phone: string;
   }) => void;
 
-  submitSellAccount: (data: Omit<PubgSellSubmission, 'id' | 'date' | 'status'>) => Promise<boolean>;
+  submitSellAccount: (data: Omit<PubgSellSubmission, 'id' | 'date' | 'status'>) => Promise<PubgAccountSubmitResult>;
 
   // PUBG Submissions Management & Display toggle
   pubgSubmissions: PubgSellSubmission[];
@@ -128,7 +131,7 @@ interface StoreContextType {
   resetDeliveryRates: () => Promise<void>;
   syncDeliveryRatesToSheets: () => Promise<boolean>;
 
-  updateSettings: (newSettings: Partial<StoreSettings>) => void;
+  updateSettings: (newSettings: Partial<StoreSettings>) => Promise<boolean>;
   updateHomepageConfig: (homepage: HomepageConfig) => Promise<void>;
   fetchOrdersFromSheets: () => Promise<Order[]>;
   updateOrderStatus: (orderId: string, status: Order['status']) => Promise<void>;
@@ -188,6 +191,7 @@ const STORAGE_KEYS = {
 export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const isLocalPreviewMode = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('preview') === '1';
   const [currentPage, setCurrentPage] = useState<PageType>('home');
+  const [shouldRestoreProductScroll, setShouldRestoreProductScroll] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<string>('الكل');
 
   // Persistence State
@@ -232,12 +236,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(() =>
     isLocalPreviewMode ? null : safeStorage.getItem<Product | null>('rtg_selected_product_v1', null)
   );
+  const productListScrollY = useRef(0);
 
   const openProductDetails = (product: Product) => {
+    if (currentPage === 'products') productListScrollY.current = window.scrollY;
     setSelectedProduct(product);
     safeStorage.setItem('rtg_selected_product_v1', product);
     setCurrentPage('product_detail');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const returnToProducts = () => {
+    setShouldRestoreProductScroll(true);
+    setCurrentPage('products');
+  };
+
+  const restoreProductListScroll = () => {
+    if (!shouldRestoreProductScroll) return;
+    window.scrollTo({ top: productListScrollY.current, left: 0, behavior: 'instant' });
+    setShouldRestoreProductScroll(false);
   };
 
   // Modals state
@@ -1358,8 +1375,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   // Submit Sell Account
-  const submitSellAccount = async (data: Omit<PubgSellSubmission, 'id' | 'date' | 'status'>): Promise<boolean> => {
-    if (isLocalPreviewMode) return false;
+  const submitSellAccount = async (data: Omit<PubgSellSubmission, 'id' | 'date' | 'status'>): Promise<PubgAccountSubmitResult> => {
+    if (isLocalPreviewMode) return { success: false, message: 'الإرسال غير متاح في وضع المعاينة.' };
     const newSubmission: PubgSellSubmission = {
       ...data,
       id: `sub-${Date.now()}`,
@@ -1369,9 +1386,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     // If Google Apps Script Web App is connected, post directly to Google Sheet
     const appsScriptConfig = AppsScriptService.getConfig();
-    if (!appsScriptConfig.webAppUrl) return false;
+    if (!appsScriptConfig.webAppUrl) return { success: false, message: 'تعذر الاتصال حالياً. حاول مرة أخرى بعد قليل.' };
     const saved = await AppsScriptService.submitPubgSellAccount(appsScriptConfig.webAppUrl, newSubmission);
-    if (!saved) return false;
+    if (!saved.success) return saved;
+    newSubmission.videoUrl = saved.videoUrl || data.videoUrl || '';
+    delete newSubmission.videoFileBase64;
+    delete newSubmission.videoFileName;
+    delete newSubmission.videoMimeType;
     setPubgSubmissions((prev) => [newSubmission, ...prev]);
 
     let message = `*طلب عرض حساب PUBG للبيع – RTG Gear X* 👑\n\n`;
@@ -1389,14 +1410,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     message += `💰 *سعر البيع المطلوب:* ${data.salePrice} د.ل\n`;
     message += `📱 *رقم هاتف البائع:* ${data.sellerPhone || data.phone || ''}\n`;
     message += `💸 *الرقم المحول منه 5 ليرات:* ${data.transferPhone}\n`;
-    if (data.videoUrl) {
-      message += `🎥 *رابط فيديو الحساب (أقل من 40 ثانية):* ${data.videoUrl}\n`;
+    if (newSubmission.videoUrl) {
+      message += `🎥 *رابط فيديو الحساب (أقل من 40 ثانية):* ${newSubmission.videoUrl}\n`;
     }
-    message += `\n✅ *تم التعهد بملكية الحساب وتحويل رسوم الـ 5 ليرات إلى 0943981577*`;
+    message += `\n✅ *تم التعهد بملكية الحساب وتحويل رسوم العرض إلى ${settings.transferFeePhone || 'الرقم الموضح في النموذج'}*`;
 
     openWhatsApp(settings.whatsappNumber, message);
     setIsSellAccountOpen(false);
-    return true;
+    return { success: true, videoUrl: newSubmission.videoUrl };
   };
 
   // Approve PUBG Submission (Add to live store PUBG accounts list)
@@ -1971,23 +1992,24 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   // Admin Settings
-  const updateSettings = (newSettings: Partial<StoreSettings>) => {
-    setSettings((prev) => {
-      const merged = { ...prev, ...newSettings };
+  const updateSettings = async (newSettings: Partial<StoreSettings>): Promise<boolean> => {
+    const merged = { ...settings, ...newSettings };
+    setSettings(merged);
 
-      // Update on server (authenticated admin)
-      fetch('/api/store/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getAdminAuthHeaders() },
-        body: JSON.stringify(newSettings),
-      }).catch(() => {});
+    fetch('/api/store/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAdminAuthHeaders() },
+      body: JSON.stringify(newSettings),
+    }).catch(() => {});
 
-      const appsScriptConfig = AppsScriptService.getConfig();
-      if (appsScriptConfig.webAppUrl) {
-        AppsScriptService.saveSettings(appsScriptConfig.webAppUrl, merged).catch(console.error);
-      }
-      return merged;
-    });
+    const appsScriptConfig = AppsScriptService.getConfig();
+    if (!appsScriptConfig.webAppUrl) return false;
+    try {
+      return await AppsScriptService.saveSettings(appsScriptConfig.webAppUrl, merged);
+    } catch (error) {
+      console.error(error);
+      return false;
+    }
   };
 
   // Homepage CMS Settings
@@ -2082,6 +2104,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         selectedProduct,
         setSelectedProduct,
         openProductDetails,
+        returnToProducts,
+        restoreProductListScroll,
+        shouldRestoreProductScroll,
         products,
         pubgAccounts,
         ucPackages,

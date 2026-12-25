@@ -40,6 +40,23 @@ export const DEFAULT_HOMEPAGE_CONFIG: HomepageConfig = {
   sectionOrder: ['hero', 'features', 'categories', 'featured', 'latest', 'best_selling', 'uc_banner', 'direct_order'],
 };
 
+export const DEFAULT_PUBG_FORM_LABELS = [
+  'اسم المالك (الاسم الثلاثي)',
+  'اسم الحساب المراد بيعه',
+  'مستوى الحساب',
+  'عدد الميثيك',
+  'مستوى السكنات',
+  'عدد الميثيك الذهبي',
+  'الأسلحة القابلة للتطوير',
+  'الأسلحة المطورة ماكس',
+  'سكنات السيارات',
+  'الهاشتاجات والألقاب',
+  'خدمات ربط الحساب',
+  'سعر البيع بالدينار الليبي',
+  'رقم هاتف البائع',
+  'رقم الهاتف المحول منه رسوم العرض',
+];
+
 export const INITIAL_STORE_SETTINGS: StoreSettings = {
   storeName: 'RTG GEAR X',
   tagline: 'MOBILE & GAMING ACCESSORIES',
@@ -61,5 +78,6 @@ export const INITIAL_STORE_SETTINGS: StoreSettings = {
   shippingText: 'توصيل سريع لكافة المدن والمناطق الليبية (داخل طرابلس 15 - 20 د.ل، شرق وغرب طرابلس والزاوية وزوارة والماية 25 د.ل، وكافة المدن والمناطق).',
   hoursText: 'متواجدون على مدار الساعة عبر الواتساب لتلبية طلباتكم.',
   currency: 'د.ل',
+  pubgFormLabels: DEFAULT_PUBG_FORM_LABELS,
   homepage: DEFAULT_HOMEPAGE_CONFIG,
 };

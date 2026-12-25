@@ -270,4 +270,5 @@ export interface StoreSettings {
   adminUsername?: string;
   categories?: string[];
   homepage?: HomepageConfig;
+  pubgFormLabels?: string[];
 }
