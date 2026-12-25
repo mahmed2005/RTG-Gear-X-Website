@@ -26,7 +26,6 @@ import { PubgUcModal } from './components/PubgUcModal';
 import { PubgAccountModal } from './components/PubgAccountModal';
 import { SellAccountModal } from './components/SellAccountModal';
 import { VideoPreviewModal } from './components/VideoPreviewModal';
-import { LoadingNotification } from './components/LoadingNotification';
 import { Footer } from './components/Footer';
 import { DEFAULT_HOMEPAGE_CONFIG } from './data/initialData';
 import { HomepageSectionKey } from './types';
@@ -114,9 +113,6 @@ const AppContent: React.FC = () => {
     <div className="min-h-screen bg-[#0b0c10] bg-gaming-tactical text-[#e0e2ec] flex flex-col font-['Cairo',sans-serif] selection:bg-red-600 selection:text-white">
       {/* Navbar */}
       <Navbar />
-
-      {/* Real-time Data Loading / Loaded Notification */}
-      <LoadingNotification />
 
       {/* Main Content Pages with Smooth Motion Transition */}
       <main className="flex-1">
