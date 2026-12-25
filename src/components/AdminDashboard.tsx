@@ -163,6 +163,7 @@ export const AdminDashboard: React.FC = () => {
   const [newAdminPass, setNewAdminPass] = useState('');
   const [confirmAdminPass, setConfirmAdminPass] = useState('');
   const [showCurrentPass, setShowCurrentPass] = useState(false);
+  const [isLoadingCurrentPass, setIsLoadingCurrentPass] = useState(false);
   const [showNewPass, setShowNewPass] = useState(false);
   const [isSavingCredentials, setIsSavingCredentials] = useState(false);
 
@@ -567,6 +568,27 @@ export const AdminDashboard: React.FC = () => {
   };
 
   // Admin Security Handlers (OK button + Google Sheets Save)
+  const handleToggleCurrentPass = async () => {
+    if (showCurrentPass) {
+      setShowCurrentPass(false);
+      return;
+    }
+
+    setIsLoadingCurrentPass(true);
+    try {
+      const liveCredentials = await AppsScriptService.getAdminCredentials(appsScriptConfig.webAppUrl);
+      if (!liveCredentials.success || liveCredentials.password === undefined) {
+        showToast('error', liveCredentials.message || 'تعذر جلب كلمة المرور الحالية من Google Sheets');
+        return;
+      }
+      setCurrentAdminPass(liveCredentials.password);
+      if (liveCredentials.username) setCurrentAdminUser(liveCredentials.username);
+      setShowCurrentPass(true);
+    } finally {
+      setIsLoadingCurrentPass(false);
+    }
+  };
+
   const handleSaveAdminCredentials = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentAdminPass) {
@@ -599,6 +621,7 @@ export const AdminDashboard: React.FC = () => {
       );
       if (res.success) {
         setCurrentAdminPass('');
+        setShowCurrentPass(false);
         setNewAdminPass('');
         setConfirmAdminPass('');
         setCurrentAdminUser(newAdminUser.trim());
@@ -2730,11 +2753,12 @@ export const AdminDashboard: React.FC = () => {
                       </label>
                       <button
                         type="button"
-                        onClick={() => setShowCurrentPass(!showCurrentPass)}
-                        className="text-[11px] text-slate-400 hover:text-white flex items-center gap-1 cursor-pointer"
+                        onClick={handleToggleCurrentPass}
+                        disabled={isLoadingCurrentPass}
+                        className="text-[11px] text-slate-400 hover:text-white disabled:opacity-60 flex items-center gap-1 cursor-pointer"
                       >
                         {showCurrentPass ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                        <span>{showCurrentPass ? 'إخفاء' : 'إظهار'}</span>
+                        <span>{isLoadingCurrentPass ? 'جاري التحديث' : showCurrentPass ? 'إخفاء' : 'إظهار من الشيت'}</span>
                       </button>
                     </div>
                     <input
@@ -2745,7 +2769,7 @@ export const AdminDashboard: React.FC = () => {
                       placeholder="أدخل كلمة المرور الحالية"
                       className="w-full px-4 py-2.5 rounded-xl bg-[#0e1017] border border-white/10 text-white text-xs focus:border-red-500 focus:outline-none font-mono"
                     />
-                    <p className="mt-1 text-[10px] text-slate-500">زر «إظهار» يكشف النص الذي أدخلته هنا؛ كلمة المرور المحفوظة لا تُسترجع إلى المتصفح.</p>
+                    <p className="mt-1 text-[10px] text-slate-500">زر «إظهار من الشيت» يجلب أحدث كلمة مرور بعد التحقق من جلسة الأدمن.</p>
                   </div>
 
                   {/* New Admin Username */}

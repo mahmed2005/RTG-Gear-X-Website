@@ -842,7 +842,21 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     if (expressFallbackNeeded) {
       const updatedUser = sheetsResult.username || finalUsername;
-      setAdminSession(`gas_session_${Date.now()}`, updatedUser);
+      if (sheetsResult.token) {
+        setAdminSession(`gas_session_${sheetsResult.token}`, updatedUser);
+      } else {
+        const refreshedLogin = await AppsScriptService.verifyAdminLogin(
+          cfg.webAppUrl,
+          updatedUser,
+          cleanNewPass
+        );
+        if (refreshedLogin.success && refreshedLogin.token) {
+          setAdminSession(`gas_session_${refreshedLogin.token}`, updatedUser);
+        } else {
+          clearAdminSession();
+          setIsAdminAuthenticated(false);
+        }
+      }
       setAdminUsername(updatedUser);
       setSettings((prev) => ({
         ...prev,

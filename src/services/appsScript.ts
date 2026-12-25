@@ -86,6 +86,26 @@ function doGet(e) {
       return createJsonResponse(ordersResponse);
     }
 
+    if (action === 'get_admin_credentials') {
+      if (!hasValidAdminSession) {
+        var deniedAdminCredentials = { status: 'error', message: 'انتهت جلسة الأدمن أو لم يتم تسجيل الدخول. سجّل الدخول مجددًا.' };
+        if (callback) {
+          return ContentService.createTextOutput(callback + '(' + JSON.stringify(deniedAdminCredentials) + ')')
+            .setMimeType(ContentService.MimeType.JAVASCRIPT);
+        }
+        return createJsonResponse(deniedAdminCredentials);
+      }
+      var activeAdminCredentials = getActiveAdminSecurityRow(ensureAdminSecuritySheet(ss));
+      var adminCredentialsResponse = activeAdminCredentials
+        ? { status: 'success', username: activeAdminCredentials.username, password: activeAdminCredentials.password }
+        : { status: 'error', message: 'تعذر العثور على سجل الأدمن النشط في ورقة الأمان.' };
+      if (callback) {
+        return ContentService.createTextOutput(callback + '(' + JSON.stringify(adminCredentialsResponse) + ')')
+          .setMimeType(ContentService.MimeType.JAVASCRIPT);
+      }
+      return createJsonResponse(adminCredentialsResponse);
+    }
+
     if (action === 'get_categories') {
       var shouldSync = (e && e.parameter && (e.parameter.sync === '1' || e.parameter.sync === 'true'));
       var catResponseObj;
@@ -917,6 +937,11 @@ function doPost(e) {
     // 13.5 حفظ وتحديث اسم المستخدم وكلمة المرور في ورقة "أمان الأدمن" بـ Google Sheets
     if (action === 'save_admin_credentials' || action === 'update_admin_credentials') {
       var adminUpdateRes = updateAdminSecurityRecord(ss, payload, hasValidSecretHeader);
+      if (adminUpdateRes.status === 'success') {
+        var updatedAdminSessionToken = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+        CacheService.getScriptCache().put('rtg_admin_session_' + updatedAdminSessionToken, adminUpdateRes.username, 21600);
+        adminUpdateRes.sessionToken = updatedAdminSessionToken;
+      }
       return finishPost(adminUpdateRes);
     }
 
@@ -4265,6 +4290,42 @@ export class AppsScriptService {
     throw new Error(data?.message || 'تعذر جلب الطلبات من Google Sheets. تحقق من صلاحية Web App ورمز الحماية.');
   }
 
+  /** Fetch the live admin credentials from Sheets using an authenticated admin session. */
+  public static async getAdminCredentials(webAppUrl?: string): Promise<{
+    success: boolean;
+    username?: string;
+    password?: string;
+    message?: string;
+  }> {
+    const inputUrl = (webAppUrl && webAppUrl.trim()) ? webAppUrl.trim() : DEFAULT_APPS_SCRIPT_URL;
+    const token = getAdminToken();
+    if (!inputUrl) return { success: false, message: 'رابط Google Apps Script غير مضبوط' };
+    if (!token) return { success: false, message: 'سجّل الدخول إلى لوحة الأدمن أولاً.' };
+
+    try {
+      let data: any;
+      if (token.startsWith('gas_session_')) {
+        data = await this.loadViaJsonp(inputUrl, 10000, 'get_admin_credentials', {
+          sessionToken: token.slice('gas_session_'.length),
+        });
+      } else {
+        const targetUrl = `${inputUrl}${inputUrl.includes('?') ? '&' : '?'}action=get_admin_credentials`;
+        const res = await fetch(`/api/apps-script-proxy?url=${encodeURIComponent(targetUrl)}`, {
+          headers: getAdminAuthHeaders(),
+        });
+        if (!res.ok) return { success: false, message: 'تعذر جلب بيانات الأدمن من Google Sheets.' };
+        data = await res.json();
+      }
+
+      if (data?.status === 'success' && typeof data.password === 'string') {
+        return { success: true, username: data.username, password: data.password };
+      }
+      return { success: false, message: data?.message || 'تعذر جلب كلمة المرور الحالية من ورقة أمان الأدمن.' };
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'تعذر الاتصال بورقة أمان الأدمن.' };
+    }
+  }
+
   /**
    * Update an Order Status in Google Sheets
    */
@@ -4400,7 +4461,7 @@ export class AppsScriptService {
     password?: string,
     currentPassword?: string,
     trustedServerSync: boolean = false
-  ): Promise<{ success: boolean; username?: string; message: string }> {
+  ): Promise<{ success: boolean; username?: string; token?: string; message: string }> {
     if (!webAppUrl || !webAppUrl.trim()) {
       return { success: false, message: 'رابط Google Apps Script غير مضبوط' };
     }
@@ -4418,6 +4479,7 @@ export class AppsScriptService {
       return {
         success: true,
         username: res.username || username.trim(),
+        token: res.sessionToken || undefined,
         message: res.message || 'تم حفظ بيانات أمان الأدمن في Google Sheets بنجاح!',
       };
     }

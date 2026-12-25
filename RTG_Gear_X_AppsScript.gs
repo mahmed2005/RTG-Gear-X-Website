@@ -70,6 +70,26 @@ function doGet(e) {
       return createJsonResponse(ordersResponse);
     }
 
+    if (action === 'get_admin_credentials') {
+      if (!hasValidAdminSession) {
+        var deniedAdminCredentials = { status: 'error', message: 'انتهت جلسة الأدمن أو لم يتم تسجيل الدخول. سجّل الدخول مجددًا.' };
+        if (callback) {
+          return ContentService.createTextOutput(callback + '(' + JSON.stringify(deniedAdminCredentials) + ')')
+            .setMimeType(ContentService.MimeType.JAVASCRIPT);
+        }
+        return createJsonResponse(deniedAdminCredentials);
+      }
+      var activeAdminCredentials = getActiveAdminSecurityRow(ensureAdminSecuritySheet(ss));
+      var adminCredentialsResponse = activeAdminCredentials
+        ? { status: 'success', username: activeAdminCredentials.username, password: activeAdminCredentials.password }
+        : { status: 'error', message: 'تعذر العثور على سجل الأدمن النشط في ورقة الأمان.' };
+      if (callback) {
+        return ContentService.createTextOutput(callback + '(' + JSON.stringify(adminCredentialsResponse) + ')')
+          .setMimeType(ContentService.MimeType.JAVASCRIPT);
+      }
+      return createJsonResponse(adminCredentialsResponse);
+    }
+
     if (action === 'get_categories') {
       var shouldSync = (e && e.parameter && (e.parameter.sync === '1' || e.parameter.sync === 'true'));
       var catResponseObj;
@@ -901,6 +921,11 @@ function doPost(e) {
     // 13.5 حفظ وتحديث اسم المستخدم وكلمة المرور في ورقة "أمان الأدمن" بـ Google Sheets
     if (action === 'save_admin_credentials' || action === 'update_admin_credentials') {
       var adminUpdateRes = updateAdminSecurityRecord(ss, payload, hasValidSecretHeader);
+      if (adminUpdateRes.status === 'success') {
+        var updatedAdminSessionToken = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+        CacheService.getScriptCache().put('rtg_admin_session_' + updatedAdminSessionToken, adminUpdateRes.username, 21600);
+        adminUpdateRes.sessionToken = updatedAdminSessionToken;
+      }
       return finishPost(adminUpdateRes);
     }
 
